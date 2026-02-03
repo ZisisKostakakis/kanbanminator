@@ -1,0 +1,407 @@
+// API client for PR Kanban backend
+
+import type { User, QuickReply, QuickReplyCreate, QuickReplyUpdate } from './types';
+
+const API_BASE = 'http://localhost:8000';
+
+// Token management
+let authToken: string | null = localStorage.getItem('auth_token');
+
+export function setAuthToken(token: string | null) {
+  authToken = token;
+  if (token) {
+    localStorage.setItem('auth_token', token);
+  } else {
+    localStorage.removeItem('auth_token');
+  }
+}
+
+export function getAuthToken(): string | null {
+  return authToken;
+}
+
+// Helper to get auth headers
+function getAuthHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (authToken) {
+    headers['Authorization'] = `Bearer ${authToken}`;
+  }
+  return headers;
+}
+
+// Helper for authenticated fetch with 401 handling
+async function authFetch(url: string, options: RequestInit = {}): Promise<Response> {
+  const headers = {
+    ...getAuthHeaders(),
+    ...options.headers,
+  };
+  
+  const response = await fetch(url, { ...options, headers });
+  
+  // Handle 401 - redirect to login
+  if (response.status === 401) {
+    setAuthToken(null);
+    window.location.href = '/login';
+    throw new Error('Unauthorized');
+  }
+  
+  return response;
+}
+
+// ============== AUTH API ==============
+
+export function getLoginUrl(): string {
+  return `${API_BASE}/api/auth/login`;
+}
+
+export async function fetchCurrentUser(): Promise<User> {
+  const response = await authFetch(`${API_BASE}/api/auth/me`);
+  if (!response.ok) throw new Error('Failed to fetch current user');
+  return response.json();
+}
+
+export async function updateCurrentUser(updates: { bitbucket_author_filter?: string }): Promise<User> {
+  const response = await authFetch(`${API_BASE}/api/auth/me`, {
+    method: 'PUT',
+    body: JSON.stringify(updates),
+  });
+  if (!response.ok) throw new Error('Failed to update user');
+  return response.json();
+}
+
+export async function logout(): Promise<void> {
+  await authFetch(`${API_BASE}/api/auth/logout`, { method: 'POST' });
+  setAuthToken(null);
+}
+
+// ============== QUICK REPLIES API ==============
+
+export async function fetchQuickReplies(): Promise<QuickReply[]> {
+  const response = await authFetch(`${API_BASE}/api/quick-replies`);
+  if (!response.ok) throw new Error('Failed to fetch quick replies');
+  return response.json();
+}
+
+export async function createQuickReply(data: QuickReplyCreate): Promise<QuickReply> {
+  const response = await authFetch(`${API_BASE}/api/quick-replies`, {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+  if (!response.ok) throw new Error('Failed to create quick reply');
+  return response.json();
+}
+
+export async function updateQuickReply(id: string, data: QuickReplyUpdate): Promise<QuickReply> {
+  const response = await authFetch(`${API_BASE}/api/quick-replies/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(data),
+  });
+  if (!response.ok) throw new Error('Failed to update quick reply');
+  return response.json();
+}
+
+export async function deleteQuickReply(id: string): Promise<void> {
+  const response = await authFetch(`${API_BASE}/api/quick-replies/${id}`, {
+    method: 'DELETE',
+  });
+  if (!response.ok) throw new Error('Failed to delete quick reply');
+}
+
+export async function applyQuickReply(taskId: string, replyId: string): Promise<void> {
+  const response = await authFetch(`${API_BASE}/api/tasks/${taskId}/quick-reply/${replyId}`, {
+    method: 'POST',
+  });
+  if (!response.ok) throw new Error('Failed to apply quick reply');
+}
+
+// ============== UNDO API ==============
+
+export async function undoTask(taskId: string) {
+  const response = await authFetch(`${API_BASE}/api/tasks/${taskId}/undo`, {
+    method: 'POST',
+  });
+  if (!response.ok) throw new Error('Failed to undo task');
+  return response.json();
+}
+
+// ============== TASKS API ==============
+
+export async function fetchTasks() {
+  const response = await authFetch(`${API_BASE}/api/tasks`);
+  if (!response.ok) throw new Error('Failed to fetch tasks');
+  return response.json();
+}
+
+export async function acceptTask(taskId: string, customInstructions?: string) {
+  const response = await authFetch(`${API_BASE}/api/tasks/${taskId}/accept`, {
+    method: 'POST',
+    body: JSON.stringify({ custom_instructions: customInstructions }),
+  });
+  if (!response.ok) throw new Error('Failed to accept task');
+  return response.json();
+}
+
+export async function rejectTask(taskId: string, reason?: string) {
+  const response = await authFetch(`${API_BASE}/api/tasks/${taskId}/reject`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  });
+  if (!response.ok) throw new Error('Failed to reject task');
+  return response.json();
+}
+
+export async function approveTask(taskId: string, commitMessage?: string) {
+  const response = await authFetch(`${API_BASE}/api/tasks/${taskId}/approve`, {
+    method: 'POST',
+    body: JSON.stringify({ commit_message: commitMessage }),
+  });
+  if (!response.ok) throw new Error('Failed to approve task');
+  return response.json();
+}
+
+export async function sendBackTask(taskId: string) {
+  const response = await authFetch(`${API_BASE}/api/tasks/${taskId}/send-back`, {
+    method: 'POST',
+  });
+  if (!response.ok) throw new Error('Failed to send back task');
+  return response.json();
+}
+
+export async function moveToComments(taskId: string) {
+  const response = await authFetch(`${API_BASE}/api/tasks/${taskId}/move-to-comments`, {
+    method: 'POST',
+  });
+  if (!response.ok) throw new Error('Failed to move task to comments');
+  return response.json();
+}
+
+export async function moveToTodo(taskId: string) {
+  const response = await authFetch(`${API_BASE}/api/tasks/${taskId}/move-to-todo`, {
+    method: 'POST',
+  });
+  if (!response.ok) throw new Error('Failed to move task to todo');
+  return response.json();
+}
+
+export async function triggerSync() {
+  const response = await authFetch(`${API_BASE}/api/sync`, {
+    method: 'POST',
+  });
+  if (!response.ok) throw new Error('Failed to trigger sync');
+  return response.json();
+}
+
+export async function clearAllTasks() {
+  const response = await authFetch(`${API_BASE}/api/tasks`, {
+    method: 'DELETE',
+  });
+  if (!response.ok) throw new Error('Failed to clear tasks');
+  return response.json();
+}
+
+export async function getTaskDiff(taskId: string) {
+  const response = await authFetch(`${API_BASE}/api/tasks/${taskId}/diff`);
+  if (!response.ok) throw new Error('Failed to get task diff');
+  return response.json();
+}
+
+export async function fetchBuilds() {
+  const response = await authFetch(`${API_BASE}/api/builds`);
+  if (!response.ok) throw new Error('Failed to fetch builds');
+  return response.json();
+}
+
+export async function fetchPRMetadata() {
+  const response = await authFetch(`${API_BASE}/api/pr-metadata`);
+  if (!response.ok) throw new Error('Failed to fetch PR metadata');
+  return response.json();
+}
+
+export async function fetchApiStats() {
+  const response = await authFetch(`${API_BASE}/api/stats`);
+  if (!response.ok) throw new Error('Failed to fetch API stats');
+  return response.json();
+}
+
+export async function resetApiStats() {
+  const response = await authFetch(`${API_BASE}/api/stats/reset`, {
+    method: 'POST',
+  });
+  if (!response.ok) throw new Error('Failed to reset API stats');
+  return response.json();
+}
+
+export async function fetchConfig() {
+  const response = await authFetch(`${API_BASE}/api/config`);
+  if (!response.ok) throw new Error('Failed to fetch config');
+  return response.json();
+}
+
+// ============== SETTINGS API ==============
+
+export async function fetchSettings() {
+  const response = await authFetch(`${API_BASE}/api/settings`);
+  if (!response.ok) throw new Error('Failed to fetch settings');
+  return response.json();
+}
+
+export async function updateSettings(updates: Record<string, unknown>) {
+  const response = await authFetch(`${API_BASE}/api/settings`, {
+    method: 'PUT',
+    body: JSON.stringify(updates),
+  });
+  if (!response.ok) throw new Error('Failed to update settings');
+  return response.json();
+}
+
+export async function fetchSyncStatus() {
+  const response = await authFetch(`${API_BASE}/api/sync/status`);
+  if (!response.ok) throw new Error('Failed to fetch sync status');
+  return response.json();
+}
+
+export async function updateSyncConfig(config: { sync_enabled?: boolean; sync_interval_minutes?: number }) {
+  const response = await authFetch(`${API_BASE}/api/sync/config`, {
+    method: 'PUT',
+    body: JSON.stringify(config),
+  });
+  if (!response.ok) throw new Error('Failed to update sync config');
+  return response.json();
+}
+
+// ============== BULK ACTIONS API ==============
+
+export async function bulkAction(
+  taskIds: string[],
+  action: 'accept' | 'reject' | 'move_to_comments' | 'move_to_todo' | 'archive',
+  options?: { custom_instructions?: string; reason?: string }
+) {
+  const response = await authFetch(`${API_BASE}/api/tasks/bulk`, {
+    method: 'POST',
+    body: JSON.stringify({
+      task_ids: taskIds,
+      action,
+      ...options,
+    }),
+  });
+  if (!response.ok) throw new Error('Failed to perform bulk action');
+  return response.json();
+}
+
+// ============== RETRY & CANCEL API ==============
+
+export async function retryTask(taskId: string) {
+  const response = await authFetch(`${API_BASE}/api/tasks/${taskId}/retry`, {
+    method: 'POST',
+  });
+  if (!response.ok) throw new Error('Failed to retry task');
+  return response.json();
+}
+
+export async function cancelTask(taskId: string) {
+  const response = await authFetch(`${API_BASE}/api/tasks/${taskId}/cancel`, {
+    method: 'POST',
+  });
+  if (!response.ok) throw new Error('Failed to cancel task');
+  return response.json();
+}
+
+// ============== EDIT TASK API ==============
+
+export async function editProposedChanges(taskId: string, proposedChanges: Record<string, unknown>) {
+  const response = await authFetch(`${API_BASE}/api/tasks/${taskId}/edit`, {
+    method: 'PUT',
+    body: JSON.stringify({ proposed_changes: proposedChanges }),
+  });
+  if (!response.ok) throw new Error('Failed to edit proposed changes');
+  return response.json();
+}
+
+// ============== REPO STATUS API ==============
+
+export async function fetchRepoStatus() {
+  const response = await authFetch(`${API_BASE}/api/repos/status`);
+  if (!response.ok) throw new Error('Failed to fetch repo status');
+  return response.json();
+}
+
+// ============== WEBSOCKET WITH RECONNECTION ==============
+
+const WS_URL = 'ws://localhost:8000/ws';
+
+interface WebSocketWithRetry {
+  close: () => void;
+  send: (data: string) => void;
+}
+
+export function createWebSocket(
+  onMessage: (data: unknown) => void,
+  onStatusChange?: (status: 'connected' | 'connecting' | 'disconnected') => void
+): WebSocketWithRetry {
+  let ws: WebSocket | null = null;
+  let retries = 0;
+  const maxRetries = 5;
+  let closed = false;
+  let reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
+  
+  const connect = () => {
+    if (closed) return;
+    
+    onStatusChange?.('connecting');
+    ws = new WebSocket(WS_URL);
+    
+    ws.onopen = () => {
+      retries = 0;
+      onStatusChange?.('connected');
+    };
+    
+    ws.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data);
+        onMessage(data);
+      } catch (e) {
+        console.error('Failed to parse WebSocket message', e);
+      }
+    };
+    
+    ws.onerror = (error) => {
+      console.error('WebSocket error:', error);
+    };
+    
+    ws.onclose = () => {
+      if (closed) return;
+      
+      onStatusChange?.('disconnected');
+      
+      if (retries < maxRetries) {
+        const delay = Math.min(Math.pow(2, retries) * 1000, 30000);
+        console.log(`WebSocket reconnecting in ${delay}ms (attempt ${retries + 1}/${maxRetries})`);
+        reconnectTimeout = setTimeout(() => {
+          retries++;
+          connect();
+        }, delay);
+      } else {
+        console.error('WebSocket max retries reached');
+      }
+    };
+  };
+  
+  connect();
+  
+  return {
+    close: () => {
+      closed = true;
+      if (reconnectTimeout) {
+        clearTimeout(reconnectTimeout);
+      }
+      ws?.close();
+    },
+    send: (data: string) => {
+      if (ws?.readyState === WebSocket.OPEN) {
+        ws.send(data);
+      }
+    },
+  };
+}
