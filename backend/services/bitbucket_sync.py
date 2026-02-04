@@ -811,7 +811,7 @@ class BitbucketSyncService:
         Get the number of commits the source branch is behind the destination branch.
         
         Uses Bitbucket API to compare branches and count commits that are in 
-        destination but not in source.
+        destination but not in source. Paginates through all results to get accurate count.
         
         Args:
             repo_slug: Repository slug
@@ -831,33 +831,21 @@ class BitbucketSyncService:
             
             # Use the commits endpoint with include/exclude to get commits in destination but not in source
             # This gives us commits that the source branch is missing (behind count)
-            endpoint = f"/repositories/{self.workspace}/{repo_slug}/commits?include={dest_encoded}&exclude={source_encoded}&pagelen=1"
+            # Use pagelen=100 (max allowed by Bitbucket) to minimize API calls
+            endpoint = f"/repositories/{self.workspace}/{repo_slug}/commits?include={dest_encoded}&exclude={source_encoded}&pagelen=100"
             
-            result = await self._api_request(endpoint, category="branch_compare", for_author=for_author)
+            # Use paginated request to get all commits and count them
+            # max_pages=20 gives us up to 2000 commits which should be sufficient
+            all_commits = await self._api_request_paginated(
+                endpoint, 
+                max_pages=20, 
+                category="branch_compare", 
+                for_author=for_author
+            )
             
-            if isinstance(result, dict) and "error" in result:
-                logger.debug(f"Branch compare failed for {repo_slug}/{source_branch}..{destination_branch}: {result}")
-                return -1
-            
-            # The 'size' field in the response tells us the total count
-            # If not available, we can count from 'values' but that's paginated
-            if "size" in result:
-                behind_count = result["size"]
-                logger.debug(f"Branch {source_branch} is {behind_count} commits behind {destination_branch}")
-                return behind_count
-            
-            # Fallback: if size isn't available, check if there are any commits
-            values = result.get("values", [])
-            if not values:
-                return 0
-            
-            # If there are commits but no size, we need to paginate to count
-            # For now, return an estimate based on whether there's a next page
-            if result.get("next"):
-                # There are more pages, so at least more than pagelen commits
-                return len(values) + 1  # Indicate there are more
-            
-            return len(values)
+            behind_count = len(all_commits)
+            logger.debug(f"Branch {source_branch} is {behind_count} commits behind {destination_branch}")
+            return behind_count
             
         except Exception as e:
             logger.warning(f"Failed to get behind count for {repo_slug}/{source_branch}..{destination_branch}: {e}")

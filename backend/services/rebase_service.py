@@ -3,11 +3,16 @@ Rebase Service for PR management.
 
 Provides functionality for rebasing PRs, detecting chains, squashing commits,
 and cascade rebasing chained PRs.
+
+IMPORTANT: All git operations MUST be performed in isolated workspace directories,
+never in user's local working directories. The service ensures proper repo validation
+and always clones fresh when needed.
 """
 
 import os
 import logging
 import asyncio
+import shutil
 from typing import Optional, TYPE_CHECKING
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -20,6 +25,7 @@ from services.workspace_manager import (
     WorkspaceError,
     BranchLockManager,
     BITBUCKET_WORKSPACE,
+    WORKSPACES_ROOT,
 )
 from services.bitbucket_sync import BitbucketSyncService
 
@@ -28,6 +34,138 @@ if TYPE_CHECKING:
     from models import User
 
 logger = logging.getLogger(__name__)
+
+
+async def validate_repo_is_correct(repo_path: Path, repo_slug: str) -> bool:
+    """
+    Validate that the repository at repo_path is actually the correct Bitbucket repo.
+    
+    This prevents accidentally operating on a user's local workspace or wrong clone.
+    
+    Returns:
+        True if the repo is valid and matches the expected Bitbucket repo
+    """
+    if not repo_path.exists():
+        return False
+    
+    git_dir = repo_path / ".git"
+    if not git_dir.exists():
+        logger.warning(f"Path {repo_path} exists but is not a git repository")
+        return False
+    
+    # Check origin URL to ensure it's the correct Bitbucket repo
+    try:
+        stdout, stderr, returncode = await run_git_command(
+            ["git", "remote", "get-url", "origin"],
+            repo_path
+        )
+        
+        if returncode != 0:
+            logger.warning(f"Failed to get origin URL for {repo_path}: {stderr}")
+            return False
+        
+        origin_url = stdout.strip()
+        
+        # Validate the origin URL contains the expected workspace and repo
+        expected_patterns = [
+            f"{BITBUCKET_WORKSPACE}/{repo_slug}",  # HTTPS pattern
+            f"{BITBUCKET_WORKSPACE}/{repo_slug}.git",  # HTTPS with .git
+            f":{BITBUCKET_WORKSPACE}/{repo_slug}",  # SSH pattern
+            f":{BITBUCKET_WORKSPACE}/{repo_slug}.git",  # SSH with .git
+        ]
+        
+        is_valid = any(pattern in origin_url for pattern in expected_patterns)
+        
+        if not is_valid:
+            logger.error(
+                f"SECURITY: Repository at {repo_path} has wrong origin URL!\n"
+                f"  Expected patterns: {expected_patterns}\n"
+                f"  Actual origin: {origin_url}\n"
+                f"  This could indicate an attempt to operate on the wrong repo."
+            )
+            return False
+        
+        return True
+        
+    except Exception as e:
+        logger.error(f"Error validating repo at {repo_path}: {e}")
+        return False
+
+
+async def ensure_clean_repo_clone(
+    db: "Session",
+    user: "User",
+    repo_slug: str,
+    force_reclone: bool = False
+) -> Path:
+    """
+    Ensure we have a clean, valid clone of the repository for operations.
+    
+    This function:
+    1. Validates the workspace root is not a user's project directory
+    2. Checks if existing clone is valid and points to correct origin
+    3. Force reclones if needed to ensure a clean state
+    
+    Args:
+        db: Database session
+        user: User instance
+        repo_slug: Repository slug
+        force_reclone: If True, always delete and reclone
+        
+    Returns:
+        Path to the valid repository clone
+        
+    Raises:
+        WorkspaceError: If clone validation or creation fails
+    """
+    user_id = str(user.id)
+    repo_path = get_repo_path(user_id, repo_slug)
+    
+    # CRITICAL: Ensure repo_path is under WORKSPACES_ROOT and not a user project
+    try:
+        repo_resolved = repo_path.resolve()
+        workspaces_resolved = WORKSPACES_ROOT.resolve()
+        
+        # Check that repo_path is actually under WORKSPACES_ROOT
+        if not str(repo_resolved).startswith(str(workspaces_resolved)):
+            raise WorkspaceError(
+                f"SECURITY ERROR: Repository path {repo_resolved} is not under "
+                f"WORKSPACES_ROOT {workspaces_resolved}. Refusing to operate to "
+                f"prevent damage to user's local repositories."
+            )
+    except Exception as e:
+        if isinstance(e, WorkspaceError):
+            raise
+        logger.warning(f"Path resolution check failed: {e}")
+    
+    # Check if we need to reclone
+    needs_clone = force_reclone or not repo_path.exists()
+    
+    if not needs_clone:
+        # Validate existing repo is correct
+        is_valid = await validate_repo_is_correct(repo_path, repo_slug)
+        if not is_valid:
+            logger.warning(f"Repository at {repo_path} is invalid or wrong, will reclone")
+            needs_clone = True
+    
+    if needs_clone:
+        # Remove any existing directory
+        if repo_path.exists():
+            logger.info(f"Removing invalid/stale repo at {repo_path}")
+            shutil.rmtree(repo_path)
+        
+        # Clone fresh
+        logger.info(f"Cloning fresh copy of {repo_slug} for user {user_id}")
+        await clone_repository(db, user, repo_slug, force=True)
+        
+        # Validate the new clone
+        if not await validate_repo_is_correct(repo_path, repo_slug):
+            raise WorkspaceError(
+                f"Failed to create valid clone of {repo_slug}. "
+                f"Please check Bitbucket credentials and try again."
+            )
+    
+    return repo_path
 
 
 @dataclass
@@ -268,13 +406,12 @@ class RebaseService:
         """
         Fallback method: Check rebase status using local git operations.
         Used when Bitbucket API is unavailable.
+        
+        Uses an isolated workspace clone, never operates on user's local repos.
         """
         try:
-            repo_path = get_repo_path(self.user_id, repo_slug)
-            
-            # Ensure repo exists
-            if not repo_path.exists():
-                await clone_repository(self.db, self.user, repo_slug)
+            # CRITICAL: Ensure we have a valid clone in the isolated workspace
+            repo_path = await ensure_clean_repo_clone(self.db, self.user, repo_slug)
             
             # Fetch latest - this updates origin/* refs
             stdout, stderr, returncode = await run_git_command(
@@ -344,26 +481,37 @@ class RebaseService:
     async def get_pr_commits(self, repo_slug: str, pr_id: int) -> list[dict]:
         """
         Get commits for a PR from the source branch.
+        
+        Uses an isolated workspace clone, never operates on user's local repos.
         """
         try:
             # Get PR details to find source branch
             pr_details = await self.bitbucket.get_pr_details(repo_slug, pr_id)
             if not pr_details:
+                logger.warning(f"No PR details found for {repo_slug} PR #{pr_id}")
                 return []
             
             source_branch = pr_details.get("source_branch")
             destination_branch = pr_details.get("destination_branch")
             
             if not source_branch or not destination_branch:
+                logger.warning(f"Missing branch info for {repo_slug} PR #{pr_id}: source={source_branch}, dest={destination_branch}")
                 return []
             
-            repo_path = get_repo_path(self.user_id, repo_slug)
+            # CRITICAL: Ensure we have a valid clone in the isolated workspace
+            repo_path = await ensure_clean_repo_clone(self.db, self.user, repo_slug)
             
-            # Ensure repo exists and is up to date
-            if not repo_path.exists():
-                await clone_repository(self.db, self.user, repo_slug)
-            
-            await run_git_command(["git", "fetch", "origin"], repo_path)
+            # Fetch both the source and destination branches explicitly
+            # A simple 'git fetch origin' only fetches the default branch
+            await run_git_command(["git", "fetch", "origin", destination_branch], repo_path)
+            stdout, stderr, returncode = await run_git_command(
+                ["git", "fetch", "origin", f"{source_branch}:refs/remotes/origin/{source_branch}"], 
+                repo_path
+            )
+            if returncode != 0:
+                logger.warning(f"Failed to fetch source branch {source_branch} for {repo_slug}: {stderr}")
+                # Try a full fetch as fallback
+                await run_git_command(["git", "fetch", "origin", "--prune"], repo_path)
             
             # Get commits on source branch not in destination
             stdout, stderr, returncode = await run_git_command(
@@ -377,6 +525,7 @@ class RebaseService:
             )
             
             if returncode != 0:
+                logger.warning(f"git log failed for {repo_slug} PR #{pr_id}: {stderr}")
                 return []
             
             commits = []
@@ -392,6 +541,7 @@ class RebaseService:
                         "date": parts[3],
                     })
             
+            logger.debug(f"Found {len(commits)} commits for {repo_slug} PR #{pr_id}")
             return commits
         except Exception as e:
             logger.error(f"Failed to get commits for {repo_slug} PR #{pr_id}: {e}")
@@ -428,17 +578,23 @@ class RebaseService:
     ) -> RebaseResult:
         """
         Execute the actual rebase operation.
-        """
-        repo_path = get_repo_path(self.user_id, repo_slug)
         
+        IMPORTANT: This always operates in an isolated workspace clone,
+        never on user's local repositories.
+        """
         # Acquire branch lock
         branch_lock = await BranchLockManager.get_lock(self.user_id, repo_slug, source_branch)
         
         async with branch_lock:
             try:
-                # Ensure repo exists
-                if not repo_path.exists():
-                    await clone_repository(self.db, self.user, repo_slug)
+                # CRITICAL: Ensure we have a valid, clean clone in the isolated workspace
+                # This validates the repo and reclones if needed
+                repo_path = await ensure_clean_repo_clone(
+                    self.db, 
+                    self.user, 
+                    repo_slug,
+                    force_reclone=False  # Only reclone if invalid
+                )
                 
                 # Fetch and checkout source branch
                 await run_git_command(["git", "fetch", "origin"], repo_path)
@@ -659,11 +815,18 @@ class RebaseService:
     async def get_conflict_state(self, repo_slug: str, pr_id: int) -> Optional[ConflictState]:
         """
         Get the conflict state for a PR if a rebase is in progress.
+        
+        Uses the isolated workspace clone, never operates on user's local repos.
         """
         try:
             repo_path = get_repo_path(self.user_id, repo_slug)
             
             if not repo_path.exists():
+                return None
+            
+            # Validate this is the correct repo before reading
+            if not await validate_repo_is_correct(repo_path, repo_slug):
+                logger.error(f"Repository validation failed for {repo_slug} at {repo_path}")
                 return None
             
             # Check if rebase is in progress
@@ -731,12 +894,22 @@ class RebaseService:
     ) -> RebaseResult:
         """
         Apply conflict resolutions and continue the rebase.
+        
+        Uses the isolated workspace clone, never operates on user's local repos.
         """
         try:
             repo_path = get_repo_path(self.user_id, repo_slug)
             
             if not repo_path.exists():
                 return RebaseResult(success=False, message="Repository not found", error="Repository not found")
+            
+            # Validate this is the correct repo before modifying
+            if not await validate_repo_is_correct(repo_path, repo_slug):
+                return RebaseResult(
+                    success=False, 
+                    message="Invalid repository - refusing to operate on potentially wrong repo",
+                    error="Repository validation failed"
+                )
             
             # Apply each resolution
             for resolution in resolutions:
@@ -802,12 +975,21 @@ class RebaseService:
     async def abort_rebase(self, repo_slug: str, pr_id: int) -> dict:
         """
         Abort an in-progress rebase.
+        
+        Uses the isolated workspace clone, never operates on user's local repos.
         """
         try:
             repo_path = get_repo_path(self.user_id, repo_slug)
             
             if not repo_path.exists():
                 return {"success": False, "error": "Repository not found"}
+            
+            # Validate this is the correct repo before modifying
+            if not await validate_repo_is_correct(repo_path, repo_slug):
+                return {
+                    "success": False, 
+                    "error": "Invalid repository - refusing to operate on potentially wrong repo"
+                }
             
             await run_git_command(["git", "rebase", "--abort"], repo_path)
             
