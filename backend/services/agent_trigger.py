@@ -404,7 +404,9 @@ class AgentTrigger:
             await progress_callback("switching_branch", 10)
         
         # Get the PR branch name from Bitbucket and create clean workspace
+        # CRITICAL: Always use a fresh clone to avoid modifying the user's local project
         workspace_error = None
+        repo_path = None
         try:
             # Use per-user BitbucketSyncService if user is available
             bitbucket = BitbucketSyncService(user=self.user, db=self.db)
@@ -413,23 +415,25 @@ class AgentTrigger:
             
             if pr_branch:
                 # Create clean task workspace for isolated changes
-                repo_path = await self._ensure_repo_synced(repo_slug, pr_branch, task_id)
+                # IMPORTANT: require_fresh_clone=True ensures we NEVER modify the user's local project
+                repo_path = await self._ensure_repo_synced(
+                    repo_slug, pr_branch, task_id, require_fresh_clone=True
+                )
                 logger.info(f"Created clean workspace at {repo_path} for branch {pr_branch}")
             else:
-                repo_path = self._get_repo_path(repo_slug)
-                logger.warning(f"No branch info found, using default repo path: {repo_path}")
+                raise Exception("Could not determine PR branch - branch info not found in PR details")
         except Exception as e:
             workspace_error = str(e)
-            logger.warning(f"Could not create clean workspace: {e}")
-            repo_path = self._get_repo_path(repo_slug)
+            logger.error(f"Failed to create clean workspace: {e}")
+            # DO NOT fall back to user's local repo - this would modify their project!
         
-        # Validate that the workspace path exists before calling cursor-agent
-        if not repo_path.exists():
-            error_msg = f"Workspace path does not exist: {repo_path}"
+        # Validate that the workspace was created successfully
+        if repo_path is None or not repo_path.exists():
+            error_msg = "Failed to create clean workspace for agent"
             
             # Include the original workspace error if available
             if workspace_error:
-                error_msg += f"\n\nWorkspace creation failed: {workspace_error}"
+                error_msg += f": {workspace_error}"
             
             if self.user:
                 error_msg += (
@@ -439,7 +443,11 @@ class AgentTrigger:
                     "3. Verify the Bitbucket OAuth permissions include repository read access"
                 )
             else:
-                error_msg += f"\n\nPlease ensure the repository is cloned at: {repo_path}"
+                error_msg += (
+                    "\n\nTo fix this:\n"
+                    "1. Set BITBUCKET_USERNAME and BITBUCKET_APP_PASSWORD in .env, or\n"
+                    "2. Set GIT_SSH_KEY_PATH to a valid SSH key for Bitbucket"
+                )
             
             logger.error(error_msg)
             
