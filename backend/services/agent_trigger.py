@@ -54,6 +54,11 @@ class AgentTrigger:
     Supports two modes:
     - Per-user workspaces: Pass user and db to constructor
     - Legacy mode: No arguments (uses global REPOS_BASE_PATH)
+    
+    IMPORTANT: For sync/rebase operations, the agent ALWAYS creates a fresh clone
+    workspace to prevent modifying the user's local project directory. This protects
+    against accidental changes to uncommitted work in the user's actual working
+    directory. The fresh clone is cleaned up after the operation completes.
     """
     
     def __init__(
@@ -97,19 +102,26 @@ class AgentTrigger:
         self, 
         repo_slug: str, 
         branch: str, 
-        task_id: Optional[str] = None
+        task_id: Optional[str] = None,
+        require_fresh_clone: bool = False,
     ) -> Path:
         """
         Ensure a clean workspace exists for the task.
         
         For per-user mode with task_id, creates a fresh clone to avoid
         uncommitted changes and conflicts.
-        For legacy mode, just switches branches in the existing repo.
+        For legacy mode with require_fresh_clone=True, creates a temporary
+        clone to protect the user's local working directory.
+        
+        IMPORTANT: For sync/rebase operations, always set require_fresh_clone=True
+        to prevent modifying the user's local project.
         
         Args:
             repo_slug: Repository slug
             branch: Branch to checkout
             task_id: Optional task ID for creating isolated workspace
+            require_fresh_clone: If True, always create a fresh clone even in legacy mode.
+                               This should be True for sync/rebase operations.
             
         Returns:
             Path to the workspace
@@ -137,10 +149,26 @@ class AgentTrigger:
             from services.workspace_manager import sync_repository
             return await sync_repository(self.db, self.user, repo_slug, branch)
         else:
-            # Legacy mode - just switch branch
-            repo_path = self._get_repo_path(repo_slug)
-            await self._switch_branch(repo_path, branch)
-            return repo_path
+            # Legacy mode
+            if require_fresh_clone and task_id:
+                # Create a temporary clone to avoid modifying user's local project
+                # This is CRITICAL for sync/rebase operations
+                workspace_path = await self._create_legacy_task_workspace(repo_slug, branch, task_id)
+                
+                # Store task workspace info for later cleanup
+                self._current_task_workspace = {
+                    "task_id": task_id,
+                    "repo_slug": repo_slug,
+                    "branch": branch,
+                    "path": workspace_path,
+                }
+                
+                return workspace_path
+            else:
+                # Legacy mode without fresh clone requirement - switch branch in existing repo
+                repo_path = self._get_repo_path(repo_slug)
+                await self._switch_branch(repo_path, branch)
+                return repo_path
     
     async def _run_git_command(self, repo_path: Path, *args: str) -> tuple[bool, str]:
         """Run a git command in the repository directory."""
@@ -173,6 +201,156 @@ class AgentTrigger:
             repo_path, "checkout", "-b", branch, f"origin/{branch}"
         )
         return success
+    
+    async def _create_legacy_task_workspace(
+        self,
+        repo_slug: str,
+        branch: str,
+        task_id: str,
+    ) -> Path:
+        """
+        Create a fresh clone workspace for legacy mode operations.
+        
+        This creates an isolated clone in a temporary directory to prevent
+        sync/rebase operations from modifying the user's actual project directory.
+        
+        IMPORTANT: This is a safety measure - sync/rebase operations should NEVER
+        modify the user's local working directory as it may have uncommitted changes.
+        
+        Args:
+            repo_slug: Repository slug
+            branch: Branch to checkout
+            task_id: Unique task identifier
+            
+        Returns:
+            Path to the fresh clone workspace
+        """
+        import shutil
+        
+        # Create task workspace directory under REPOS_BASE_PATH/task_workspaces
+        task_workspaces_dir = self.repos_base / "task_workspaces"
+        task_workspaces_dir.mkdir(parents=True, exist_ok=True)
+        
+        workspace_path = task_workspaces_dir / f"{task_id}_{repo_slug}"
+        
+        # Remove any existing workspace for this task (fresh start)
+        if workspace_path.exists():
+            logger.info(f"Removing existing legacy task workspace for task {task_id}")
+            shutil.rmtree(workspace_path)
+        
+        # Get clone URL from environment (legacy mode uses BITBUCKET credentials)
+        bitbucket_workspace = os.getenv("BITBUCKET_WORKSPACE", "example-workspace")
+        username = os.getenv("BITBUCKET_USERNAME", "")
+        password = os.getenv("BITBUCKET_APP_PASSWORD", "")
+        
+        # Check for SSH key first
+        ssh_key_path = os.getenv("GIT_SSH_KEY_PATH", "")
+        if ssh_key_path:
+            ssh_key_path = os.path.expanduser(ssh_key_path)
+        
+        if ssh_key_path and os.path.exists(ssh_key_path):
+            # Use SSH
+            clone_url = f"git@bitbucket.org:{bitbucket_workspace}/{repo_slug}.git"
+            env = {"GIT_SSH_COMMAND": f"ssh -i {ssh_key_path} -o StrictHostKeyChecking=no"}
+        elif username and password:
+            # Use HTTPS with credentials
+            from urllib.parse import quote
+            clone_url = f"https://{quote(username, safe='')}:{quote(password, safe='')}@bitbucket.org/{bitbucket_workspace}/{repo_slug}.git"
+            env = None
+        else:
+            raise Exception(
+                "Bitbucket credentials not configured for legacy mode. "
+                "Set BITBUCKET_USERNAME and BITBUCKET_APP_PASSWORD or GIT_SSH_KEY_PATH."
+            )
+        
+        # Clone the repository
+        logger.info(f"Creating fresh clone for task {task_id}: {repo_slug}@{branch}")
+        
+        try:
+            # Use subprocess for clone since we need specific env/cwd handling
+            clone_cmd = [
+                "git", "clone",
+                "--depth", "50",
+                "--single-branch",
+                "--branch", branch,
+                clone_url,
+                str(workspace_path)
+            ]
+            
+            full_env = os.environ.copy()
+            if env:
+                full_env.update(env)
+            
+            result = subprocess.run(
+                clone_cmd,
+                cwd=task_workspaces_dir,
+                capture_output=True,
+                text=True,
+                timeout=120,
+                env=full_env,
+            )
+            
+            if result.returncode != 0:
+                # Try cloning without branch specification (branch might not exist)
+                logger.warning(f"Branch {branch} not found, trying default clone: {result.stderr}")
+                clone_cmd = [
+                    "git", "clone",
+                    "--depth", "50",
+                    clone_url,
+                    str(workspace_path)
+                ]
+                result = subprocess.run(
+                    clone_cmd,
+                    cwd=task_workspaces_dir,
+                    capture_output=True,
+                    text=True,
+                    timeout=120,
+                    env=full_env,
+                )
+                
+                if result.returncode != 0:
+                    raise Exception(f"Failed to clone {repo_slug}: {result.stderr}")
+                
+                # Checkout the branch
+                success, output = await self._run_git_command(
+                    workspace_path, "fetch", "origin", branch
+                )
+                success, output = await self._run_git_command(
+                    workspace_path, "checkout", "-b", branch, f"origin/{branch}"
+                )
+                if not success:
+                    raise Exception(f"Failed to checkout branch {branch}: {output}")
+            
+            logger.info(f"Successfully created legacy task workspace at {workspace_path}")
+            return workspace_path
+            
+        except subprocess.TimeoutExpired:
+            raise Exception(f"Clone operation timed out for {repo_slug}")
+        except Exception as e:
+            # Cleanup partial clone on failure
+            if workspace_path.exists():
+                shutil.rmtree(workspace_path)
+            raise
+    
+    async def _cleanup_legacy_task_workspace(self, task_id: str, repo_slug: str) -> None:
+        """
+        Clean up a legacy task workspace after completion.
+        
+        Args:
+            task_id: The task ID
+            repo_slug: The repository slug
+        """
+        import shutil
+        
+        task_workspaces_dir = self.repos_base / "task_workspaces"
+        workspace_path = task_workspaces_dir / f"{task_id}_{repo_slug}"
+        
+        if workspace_path.exists():
+            try:
+                shutil.rmtree(workspace_path)
+                logger.info(f"Cleaned up legacy task workspace for task {task_id}")
+            except Exception as e:
+                logger.warning(f"Failed to cleanup legacy task workspace: {e}")
     
     async def _get_current_branch(self, repo_path: Path) -> str:
         """Get the current branch name."""
@@ -554,12 +732,15 @@ class AgentTrigger:
                 """Run the subprocess with PTY."""
                 nonlocal return_code
                 try:
-                    # Start process with PTY slave as stdout/stderr
+                    # CRITICAL: Start process with cwd set to repo_path to ensure
+                    # all git operations happen in the isolated workspace, not the
+                    # server's working directory (which could be the user's project!)
                     process = await asyncio.create_subprocess_exec(
                         *cmd,
                         stdin=slave_fd,
                         stdout=slave_fd,
                         stderr=slave_fd,
+                        cwd=str(repo_path),  # IMPORTANT: Run in the workspace directory
                     )
                     
                     # Close slave in parent - child has it now
@@ -1075,9 +1256,13 @@ Write ONLY the reply text, no explanation or markdown formatting. Keep it profes
             await progress_callback("creating_workspace", 10)
         
         # Create clean task workspace
+        # CRITICAL: Always use require_fresh_clone=True for sync operations
+        # to prevent modifying the user's local project directory
         repo_path = None
         try:
-            repo_path = await self._ensure_repo_synced(repo_slug, source_branch, task_id)
+            repo_path = await self._ensure_repo_synced(
+                repo_slug, source_branch, task_id, require_fresh_clone=True
+            )
             logger.info(f"Created clean workspace at {repo_path} for sync operation")
             
             if log_callback:
@@ -1201,12 +1386,14 @@ Write ONLY the reply text, no explanation or markdown formatting. Keep it profes
                     "agent_output": agent_output,
                 }
             else:
-                # Legacy mode
+                # Legacy mode - repo_path is already the task workspace (fresh clone)
                 success, output = await self._run_git_command(
                     repo_path, "push", "--force-with-lease", "origin", source_branch
                 )
                 
                 if not success:
+                    # Cleanup the task workspace on failure
+                    await self._cleanup_legacy_task_workspace(task_id, repo_slug)
                     return {
                         "success": False,
                         "error": output,
@@ -1216,6 +1403,13 @@ Write ONLY the reply text, no explanation or markdown formatting. Keep it profes
                 success, commit_hash = await self._run_git_command(
                     repo_path, "rev-parse", "--short", "HEAD"
                 )
+                
+                # Cleanup the task workspace after successful push
+                await self._cleanup_legacy_task_workspace(task_id, repo_slug)
+                logger.info(f"Cleaned up legacy sync workspace for task {task_id}")
+                
+                if log_callback:
+                    await log_callback(f"Successfully synced! New HEAD: {commit_hash.strip() if success else 'unknown'}", "stdout")
                 
                 if progress_callback:
                     await progress_callback("completed", 100)
@@ -1237,6 +1431,12 @@ Write ONLY the reply text, no explanation or markdown formatting. Keep it profes
                     await cleanup_task_workspace(str(self.user.id), task_id, repo_slug)
                 except Exception as cleanup_error:
                     logger.warning(f"Failed to cleanup sync workspace: {cleanup_error}")
+            else:
+                # Legacy mode - cleanup the task workspace
+                try:
+                    await self._cleanup_legacy_task_workspace(task_id, repo_slug)
+                except Exception as cleanup_error:
+                    logger.warning(f"Failed to cleanup legacy sync workspace: {cleanup_error}")
             
             if progress_callback:
                 await progress_callback("completed", 100)

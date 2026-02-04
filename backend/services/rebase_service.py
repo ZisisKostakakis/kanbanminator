@@ -4,9 +4,14 @@ Rebase Service for PR management.
 Provides functionality for rebasing PRs, detecting chains, squashing commits,
 and cascade rebasing chained PRs.
 
-IMPORTANT: All git operations MUST be performed in isolated workspace directories,
-never in user's local working directories. The service ensures proper repo validation
-and always clones fresh when needed.
+IMPORTANT: All git operations are performed in FRESH CLONE workspaces to ensure:
+1. User's local working directories are NEVER modified
+2. No stale state from previous operations affects the current rebase
+3. Each operation is isolated and predictable
+
+The fresh clone is automatically cleaned up after each operation completes.
+If conflicts are detected during rebase, the operation is aborted and the user
+is instructed to resolve conflicts locally or use the AI-powered sync feature.
 """
 
 import os
@@ -579,26 +584,41 @@ class RebaseService:
         """
         Execute the actual rebase operation.
         
-        IMPORTANT: This always operates in an isolated workspace clone,
-        never on user's local repositories.
+        IMPORTANT: This ALWAYS creates a fresh clone for the operation to avoid
+        modifying any existing workspace or the user's local repositories.
+        The fresh clone is cleaned up after the operation completes.
         """
+        from services.workspace_manager import (
+            create_task_workspace,
+            cleanup_task_workspace,
+            get_task_workspace_path,
+        )
+        import uuid
+        
+        # Generate a unique task ID for this rebase operation
+        task_id = f"rebase_{repo_slug}_{source_branch}_{uuid.uuid4().hex[:8]}"
+        repo_path = None
+        
         # Acquire branch lock
         branch_lock = await BranchLockManager.get_lock(self.user_id, repo_slug, source_branch)
         
         async with branch_lock:
             try:
-                # CRITICAL: Ensure we have a valid, clean clone in the isolated workspace
-                # This validates the repo and reclones if needed
-                repo_path = await ensure_clean_repo_clone(
-                    self.db, 
-                    self.user, 
+                # CRITICAL: Create a FRESH clone for this rebase operation
+                # This ensures we never modify the user's local project or reuse stale state
+                logger.info(f"Creating fresh clone for rebase: {repo_slug}@{source_branch}")
+                repo_path = await create_task_workspace(
+                    self.db,
+                    self.user,
                     repo_slug,
-                    force_reclone=False  # Only reclone if invalid
+                    source_branch,
+                    task_id
                 )
                 
-                # Fetch and checkout source branch
+                # Fetch latest from origin (task workspace is already on the branch)
                 await run_git_command(["git", "fetch", "origin"], repo_path)
-                await run_git_command(["git", "checkout", source_branch], repo_path)
+                
+                # Reset to origin to ensure we have the latest
                 await run_git_command(["git", "reset", "--hard", f"origin/{source_branch}"], repo_path)
                 
                 if squash:
@@ -623,6 +643,8 @@ class RebaseService:
                         )
                         
                         if returncode != 0:
+                            # Cleanup the task workspace before returning
+                            await cleanup_task_workspace(self.user_id, task_id, repo_slug)
                             return RebaseResult(
                                 success=False,
                                 message=f"Squash commit failed: {stderr}",
@@ -638,15 +660,30 @@ class RebaseService:
                 if returncode != 0:
                     # Check for conflicts
                     if "conflict" in stderr.lower() or "conflict" in stdout.lower():
+                        # Get conflict details before aborting
                         conflicts = await self._get_conflict_state(repo_slug, source_branch, repo_path)
+                        
+                        # Get list of conflicted files for the error message
+                        conflict_files_str = ", ".join([f.path for f in conflicts.files]) if conflicts.files else "unknown files"
+                        
+                        # Abort the rebase since we can't resolve conflicts in a fresh clone
+                        # (The workspace is temporary and conflict resolution UI expects persistent state)
+                        await run_git_command(["git", "rebase", "--abort"], repo_path)
+                        
+                        # Cleanup the task workspace
+                        await cleanup_task_workspace(self.user_id, task_id, repo_slug)
+                        
                         return RebaseResult(
                             success=False,
-                            message="Rebase has conflicts",
-                            conflicts=conflicts
+                            message=f"Rebase has conflicts in: {conflict_files_str}. Please resolve conflicts locally and push, or use the AI-powered 'Sync with Main' which can handle conflicts automatically.",
+                            error=f"Conflicts detected in: {conflict_files_str}",
+                            conflicts=None  # Don't return conflicts since we aborted
                         )
                     
                     # Abort and report error
                     await run_git_command(["git", "rebase", "--abort"], repo_path)
+                    # Cleanup the task workspace
+                    await cleanup_task_workspace(self.user_id, task_id, repo_slug)
                     return RebaseResult(
                         success=False,
                         message=f"Rebase failed: {stderr}",
@@ -660,6 +697,8 @@ class RebaseService:
                 )
                 
                 if returncode != 0:
+                    # Cleanup the task workspace
+                    await cleanup_task_workspace(self.user_id, task_id, repo_slug)
                     return RebaseResult(
                         success=False,
                         message=f"Push failed: {stderr}",
@@ -671,20 +710,31 @@ class RebaseService:
                     ["git", "rev-parse", "--short", "HEAD"],
                     repo_path
                 )
+                new_commit_hash = stdout.strip()
+                
+                # Cleanup the task workspace after successful rebase
+                await cleanup_task_workspace(self.user_id, task_id, repo_slug)
+                logger.info(f"Cleaned up rebase workspace for task {task_id}")
                 
                 return RebaseResult(
                     success=True,
                     message=f"Successfully rebased {source_branch} onto {destination_branch}",
-                    new_commit_hash=stdout.strip()
+                    new_commit_hash=new_commit_hash
                 )
                 
             except Exception as e:
                 logger.error(f"Rebase error: {e}")
                 # Try to abort any in-progress rebase
-                try:
-                    await run_git_command(["git", "rebase", "--abort"], repo_path)
-                except:
-                    pass
+                if repo_path:
+                    try:
+                        await run_git_command(["git", "rebase", "--abort"], repo_path)
+                    except:
+                        pass
+                    # Cleanup the task workspace
+                    try:
+                        await cleanup_task_workspace(self.user_id, task_id, repo_slug)
+                    except Exception as cleanup_error:
+                        logger.warning(f"Failed to cleanup rebase workspace: {cleanup_error}")
                 return RebaseResult(success=False, message=str(e), error=str(e))
 
     async def _get_conflict_state(
