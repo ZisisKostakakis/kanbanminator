@@ -1,6 +1,7 @@
-import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react';
-import { fetchSettings, updateSettings as apiUpdateSettings, fetchSyncStatus } from '../api';
-import type { AppSettings, SyncStatus } from '../types';
+import { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from 'react';
+import { fetchSettings, updateSettings as apiUpdateSettings, fetchSyncStatus, fetchIgnoredCount, fetchPullRequests, createWebSocket } from '../api';
+import { useAuth } from './AuthContext';
+import type { AppSettings, SyncStatus, PullRequest } from '../types';
 
 // Default settings
 const DEFAULT_SETTINGS: AppSettings = {
@@ -21,6 +22,13 @@ interface AppContextType {
   // Sync status
   syncStatus: SyncStatus | null;
   refreshSyncStatus: () => Promise<void>;
+  
+  // PR Rebase data (persisted between page navigations)
+  prData: PullRequest[];
+  prDataLoading: boolean;
+  prDataError: string | null;
+  prLastSyncTime: Date | null;
+  refreshPRData: () => Promise<void>;
   
   // UI State
   isSettingsOpen: boolean;
@@ -58,6 +66,12 @@ interface AppContextType {
   groupBy: 'none' | 'repo_slug' | 'pr_id';
   setGroupBy: (group: 'none' | 'repo_slug' | 'pr_id') => void;
   
+  // Show ignored tasks
+  showIgnored: boolean;
+  setShowIgnored: (show: boolean) => void;
+  ignoredCount: number;
+  refreshIgnoredCount: () => Promise<void>;
+  
   // Mobile
   isMobile: boolean;
   activeColumnMobile: string;
@@ -79,6 +93,9 @@ interface AppProviderProps {
 }
 
 export function AppProvider({ children }: AppProviderProps) {
+  // Get authentication status from AuthContext
+  const { isAuthenticated } = useAuth();
+  
   // Settings state
   const [settings, setSettings] = useState<AppSettings>(() => {
     // Try to load from localStorage first for instant UI
@@ -95,6 +112,13 @@ export function AppProvider({ children }: AppProviderProps) {
   
   // Sync status
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
+  
+  // PR Rebase data (persisted between page navigations)
+  const [prData, setPRData] = useState<PullRequest[]>([]);
+  const [prDataLoading, setPRDataLoading] = useState(false);
+  const [prDataError, setPRDataError] = useState<string | null>(null);
+  const [prLastSyncTime, setPRLastSyncTime] = useState<Date | null>(null);
+  const prDataInitialized = useRef(false);
   
   // UI state
   const [isSettingsOpen, setSettingsOpen] = useState(false);
@@ -115,38 +139,104 @@ export function AppProvider({ children }: AppProviderProps) {
   // Grouping - default to grouping by PR so all comment threads for a PR are visible together
   const [groupBy, setGroupBy] = useState<'none' | 'repo_slug' | 'pr_id'>('pr_id');
   
+  // Show ignored tasks
+  const [showIgnored, setShowIgnored] = useState(false);
+  const [ignoredCount, setIgnoredCount] = useState(0);
+  
   // Mobile detection
   const [isMobile, setIsMobile] = useState(false);
   const [activeColumnMobile, setActiveColumnMobile] = useState('todo');
   
-  // Load settings from backend on mount
+  // Load settings from backend when authenticated
   useEffect(() => {
+    if (!isAuthenticated) {
+      return;
+    }
     fetchSettings()
       .then((data) => {
         setSettings({ ...DEFAULT_SETTINGS, ...data });
         localStorage.setItem('pr-kanban-settings', JSON.stringify(data));
       })
       .catch((err) => {
-        console.error('Failed to load settings:', err);
+        console.debug('Failed to load settings:', err);
       });
-  }, []);
+  }, [isAuthenticated]);
   
-  // Load sync status
+  // Load sync status (only when authenticated)
   const refreshSyncStatus = useCallback(async () => {
     try {
       const status = await fetchSyncStatus();
       setSyncStatus(status);
     } catch (err) {
-      console.error('Failed to load sync status:', err);
+      console.debug('Failed to load sync status:', err);
     }
   }, []);
   
   useEffect(() => {
+    if (!isAuthenticated) {
+      return;
+    }
     refreshSyncStatus();
     // Refresh every 30 seconds
     const interval = setInterval(refreshSyncStatus, 30000);
     return () => clearInterval(interval);
-  }, [refreshSyncStatus]);
+  }, [isAuthenticated, refreshSyncStatus]);
+  
+  // Load ignored count (stable callback - check auth at call site)
+  const refreshIgnoredCount = useCallback(async () => {
+    try {
+      const result = await fetchIgnoredCount();
+      setIgnoredCount(result.count);
+    } catch (err) {
+      console.debug('Failed to load ignored count:', err);
+    }
+  }, []);
+  
+  // Fetch ignored count when authenticated
+  useEffect(() => {
+    if (isAuthenticated) {
+      refreshIgnoredCount();
+    }
+  }, [isAuthenticated, refreshIgnoredCount]);
+  
+  // Load PR data (stable callback)
+  const refreshPRData = useCallback(async () => {
+    try {
+      setPRDataLoading(true);
+      setPRDataError(null);
+      const data = await fetchPullRequests();
+      setPRData(data);
+      setPRLastSyncTime(new Date());
+      prDataInitialized.current = true;
+    } catch (err) {
+      setPRDataError(err instanceof Error ? err.message : 'Failed to load PRs');
+    } finally {
+      setPRDataLoading(false);
+    }
+  }, []);
+  
+  // Load PR data on initial mount when authenticated
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    if (prDataInitialized.current) return;
+    
+    // Load PR data in background so it's ready when user switches to PR Manager tab
+    refreshPRData();
+  }, [isAuthenticated, refreshPRData]);
+  
+  // WebSocket for PR data sync (same as tasks)
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    
+    const ws = createWebSocket((data: { type: string; [key: string]: unknown }) => {
+      // Listen for sync_complete to refresh PR data
+      if (data.type === 'sync_complete') {
+        refreshPRData();
+      }
+    });
+    
+    return () => ws.close();
+  }, [isAuthenticated, refreshPRData]);
   
   // Update settings
   const updateSettings = useCallback(async (updates: Partial<AppSettings>) => {
@@ -208,6 +298,11 @@ export function AppProvider({ children }: AppProviderProps) {
     updateSettings,
     syncStatus,
     refreshSyncStatus,
+    prData,
+    prDataLoading,
+    prDataError,
+    prLastSyncTime,
+    refreshPRData,
     isSettingsOpen,
     setSettingsOpen,
     selectionMode,
@@ -232,6 +327,10 @@ export function AppProvider({ children }: AppProviderProps) {
     setSortAscending,
     groupBy,
     setGroupBy,
+    showIgnored,
+    setShowIgnored,
+    ignoredCount,
+    refreshIgnoredCount,
     isMobile,
     activeColumnMobile,
     setActiveColumnMobile,

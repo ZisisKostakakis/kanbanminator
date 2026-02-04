@@ -1,6 +1,15 @@
 // API client for PR Kanban backend
 
-import type { User, QuickReply, QuickReplyCreate, QuickReplyUpdate } from './types';
+import type { 
+  User, 
+  QuickReply, 
+  QuickReplyCreate, 
+  QuickReplyUpdate,
+  PullRequest,
+  Commit,
+  ConflictState,
+  RebaseResult,
+} from './types';
 
 const API_BASE = 'http://localhost:8000';
 
@@ -466,4 +475,97 @@ export function createWebSocket(
       }
     },
   };
+}
+
+// ============== PR REBASE API ==============
+
+export async function fetchPullRequests(): Promise<PullRequest[]> {
+  const response = await authFetch(`${API_BASE}/api/prs`);
+  if (!response.ok) throw new Error('Failed to fetch pull requests');
+  return response.json();
+}
+
+export async function fetchPRCommits(repoSlug: string, prId: number): Promise<Commit[]> {
+  const response = await authFetch(`${API_BASE}/api/prs/${repoSlug}/${prId}/commits`);
+  if (!response.ok) throw new Error('Failed to fetch PR commits');
+  return response.json();
+}
+
+export async function rebasePR(repoSlug: string, prId: number): Promise<RebaseResult> {
+  const response = await authFetch(`${API_BASE}/api/rebase/${repoSlug}/${prId}`, {
+    method: 'POST',
+  });
+  if (!response.ok) {
+    const error = await response.json();
+    throw new Error(error.detail || 'Failed to rebase PR');
+  }
+  return response.json();
+}
+
+export async function squashRebasePR(
+  repoSlug: string, 
+  prId: number, 
+  squashMessage: string
+): Promise<RebaseResult> {
+  const response = await authFetch(`${API_BASE}/api/rebase/${repoSlug}/${prId}/squash`, {
+    method: 'POST',
+    body: JSON.stringify({ squash_message: squashMessage }),
+  });
+  if (!response.ok) {
+    const error = await response.json();
+    throw new Error(error.detail || 'Failed to squash rebase PR');
+  }
+  return response.json();
+}
+
+export async function syncPRWithMain(repoSlug: string, prId: number): Promise<RebaseResult> {
+  const response = await authFetch(`${API_BASE}/api/rebase/${repoSlug}/${prId}/sync-main`, {
+    method: 'POST',
+  });
+  if (!response.ok) {
+    const error = await response.json();
+    throw new Error(error.detail || 'Failed to sync PR with main');
+  }
+  return response.json();
+}
+
+export async function cascadeRebaseChain(repoSlug: string, prId: number): Promise<RebaseResult> {
+  const response = await authFetch(`${API_BASE}/api/rebase/chain/${repoSlug}/${prId}`, {
+    method: 'POST',
+  });
+  if (!response.ok) {
+    const error = await response.json();
+    throw new Error(error.detail || 'Failed to cascade rebase chain');
+  }
+  return response.json();
+}
+
+export async function getConflictState(repoSlug: string, prId: number): Promise<ConflictState> {
+  const response = await authFetch(`${API_BASE}/api/conflicts/${repoSlug}/${prId}`);
+  if (!response.ok) throw new Error('Failed to get conflict state');
+  return response.json();
+}
+
+export async function resolveConflicts(
+  repoSlug: string, 
+  prId: number, 
+  resolutions: { path: string; content: string }[]
+): Promise<RebaseResult> {
+  const response = await authFetch(`${API_BASE}/api/conflicts/${repoSlug}/${prId}/resolve`, {
+    method: 'POST',
+    body: JSON.stringify({ resolutions }),
+  });
+  if (!response.ok) {
+    const error = await response.json();
+    throw new Error(error.detail || 'Failed to resolve conflicts');
+  }
+  return response.json();
+}
+
+export async function abortRebase(repoSlug: string, prId: number): Promise<{ success: boolean }> {
+  const response = await authFetch(`${API_BASE}/api/conflicts/${repoSlug}/${prId}/abort`, {
+    method: 'POST',
+  });
+  if (!response.ok) throw new Error('Failed to abort rebase');
+  return response.json();
 }

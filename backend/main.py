@@ -6,14 +6,17 @@ A Kanban board for managing PR review comments with AI-assisted code changes.
 
 import asyncio
 import json
+import logging
 import os
 from contextlib import asynccontextmanager
-from typing import Optional
+from datetime import datetime
+from typing import Optional, Callable
 from urllib.parse import urlencode
 
 from fastapi import FastAPI, Depends, HTTPException, BackgroundTasks, WebSocket, WebSocketDisconnect, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from database import get_db, init_db
@@ -35,6 +38,7 @@ from schemas import (
 )
 from services.bitbucket_sync import BitbucketSyncService, api_stats, response_cache, REPOSITORIES, PR_AUTHOR_FILTER
 from services.agent_trigger import AgentTrigger
+from services.push_queue import push_queue
 from scheduler import sync_scheduler, init_scheduler, restart_scheduler
 from auth import (
     get_current_user,
@@ -69,8 +73,16 @@ async def lifespan(app: FastAPI):
     # Set up scheduler with sync callback
     sync_scheduler.set_sync_callback(sync_bitbucket_comments)
     await init_scheduler()
+    
+    # Set up push queue service
+    push_queue.set_broadcast_callback(broadcast_update)
+    push_queue.set_process_callback(process_queued_approval)
+    await push_queue.start()
+    
     yield
+    
     # Cleanup on shutdown
+    await push_queue.stop()
     await sync_scheduler.stop()
 
 
@@ -682,13 +694,13 @@ async def reject_task(
 async def approve_task(
     task_id: str,
     request: ApproveRequest,
-    background_tasks: BackgroundTasks,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """
     Approve proposed changes: commit, push, and resolve the comment.
-    Moves task from Review to Done.
+    Adds task to the push queue for sequential processing.
+    Moves task from Review to Done when completed.
     """
     task = db.query(Task).filter(Task.id == task_id, Task.user_id == current_user.id).first()
     if not task:
@@ -697,12 +709,46 @@ async def approve_task(
     if task.status != ModelTaskStatus.REVIEW.value:
         raise HTTPException(status_code=400, detail="Task must be in Review status")
     
-    # Trigger commit/push/resolve in background
-    background_tasks.add_task(
-        process_approve_task,
-        task_id,
-        request.commit_message
+    # Get branch name - required for queue key
+    branch = task.pr_branch
+    if not branch:
+        # Try to get from Bitbucket if not stored
+        try:
+            sync_service = BitbucketSyncService(user=current_user, db=db)
+            pr_details = await sync_service.get_pr_details(task.repo_slug, task.pr_id)
+            branch = pr_details.get("source_branch", "")
+            if branch:
+                task.pr_branch = branch
+                db.commit()
+        except Exception as e:
+            import logging
+            logging.warning(f"Could not get branch for task {task_id}: {e}")
+    
+    if not branch:
+        raise HTTPException(status_code=400, detail="Could not determine PR branch")
+    
+    # Add to push queue for sequential processing
+    position = await push_queue.enqueue(
+        task_id=task_id,
+        user_id=str(current_user.id),
+        repo_slug=task.repo_slug,
+        branch=branch,
+        commit_message=request.commit_message,
+        action_type=task.action_type or "accept",
     )
+    
+    # Update task with queue info
+    if task.proposed_changes is None:
+        task.proposed_changes = {}
+    task.proposed_changes["queue_position"] = position
+    task.proposed_changes["queued_at"] = datetime.now().isoformat()
+    db.commit()
+    
+    await broadcast_update("task_queued", {
+        "id": task_id,
+        "position": position,
+        "branch": branch,
+    })
     
     return task.to_dict()
 
@@ -1203,12 +1249,13 @@ async def bulk_action(
     """
     Perform bulk actions on multiple tasks.
     
-    Actions: accept, reject, move_to_comments, move_to_todo, archive, ignore, unignore
+    Actions: accept, reject, approve, move_to_comments, move_to_todo, archive, ignore, unignore
     """
     task_ids = request.get("task_ids", [])
     action = request.get("action", "")
     custom_instructions = request.get("custom_instructions")
     reason = request.get("reason")
+    commit_message = request.get("commit_message")
     
     if not task_ids or not action:
         raise HTTPException(status_code=400, detail="task_ids and action are required")
@@ -1216,6 +1263,7 @@ async def bulk_action(
     processed = 0
     failed = 0
     errors = []
+    queued_positions = []  # Track queue positions for approve action
     
     for task_id in task_ids:
         try:
@@ -1245,6 +1293,50 @@ async def bulk_action(
                 task.action_type = ModelActionType.REJECT.value
                 db.commit()
                 background_tasks.add_task(process_reject_task, task_id, reason)
+                processed += 1
+            
+            elif action == "approve":
+                # Bulk approve uses the push queue
+                if task.status != ModelTaskStatus.REVIEW.value:
+                    failed += 1
+                    errors.append(f"Task {task_id} not in Review status")
+                    continue
+                
+                # Get branch name
+                branch = task.pr_branch
+                if not branch:
+                    try:
+                        sync_service = BitbucketSyncService(user=current_user, db=db)
+                        pr_details = await sync_service.get_pr_details(task.repo_slug, task.pr_id)
+                        branch = pr_details.get("source_branch", "")
+                        if branch:
+                            task.pr_branch = branch
+                    except Exception as e:
+                        logging.warning(f"Could not get branch for task {task_id}: {e}")
+                
+                if not branch:
+                    failed += 1
+                    errors.append(f"Task {task_id}: could not determine branch")
+                    continue
+                
+                # Add to push queue
+                position = await push_queue.enqueue(
+                    task_id=task_id,
+                    user_id=str(current_user.id),
+                    repo_slug=task.repo_slug,
+                    branch=branch,
+                    commit_message=commit_message,
+                    action_type=task.action_type or "accept",
+                )
+                
+                # Update task with queue info
+                if task.proposed_changes is None:
+                    task.proposed_changes = {}
+                task.proposed_changes["queue_position"] = position
+                task.proposed_changes["queued_at"] = datetime.now().isoformat()
+                db.commit()
+                
+                queued_positions.append({"task_id": task_id, "position": position, "branch": branch})
                 processed += 1
                 
             elif action == "move_to_comments":
@@ -1290,12 +1382,18 @@ async def bulk_action(
     
     await broadcast_update("tasks_bulk_updated", {"action": action, "count": processed})
     
-    return {
+    result = {
         "success": failed == 0,
         "processed": processed,
         "failed": failed,
         "errors": errors[:10],  # Limit error messages
     }
+    
+    # Include queue positions for approve action
+    if action == "approve" and queued_positions:
+        result["queued"] = queued_positions
+    
+    return result
 
 
 # ============== RETRY ENDPOINT ==============
@@ -1686,6 +1784,148 @@ async def process_quick_reply(task_id: str, message: str, action: str):
         db.close()
 
 
+async def process_queued_approval(
+    task_id: str,
+    commit_message: Optional[str],
+    status_callback: Callable,
+) -> dict:
+    """
+    Process an approved task from the push queue.
+    
+    This is called by the PushQueueService for each queued approval.
+    Handles commit, push, and comment resolution sequentially.
+    
+    Args:
+        task_id: The task ID to process
+        commit_message: Optional commit message
+        status_callback: Callback to update queue status
+        
+    Returns:
+        Dict with result (success/error and commit_hash)
+    """
+    from database import SessionLocal
+    db = SessionLocal()
+    
+    try:
+        task = db.query(Task).filter(Task.id == task_id).first()
+        if not task:
+            return {"error": "Task not found"}
+        
+        # Get the user for per-user workspace support
+        user = db.query(User).filter(User.id == task.user_id).first() if task.user_id else None
+        
+        # Pass user and db for per-user workspace support
+        agent = AgentTrigger(user=user, db=db)
+        
+        if task.action_type == ModelActionType.ACCEPT.value:
+            # Step 1: Commit the changes
+            await status_callback("committing")
+            
+            # Step 2: Push changes (this handles rebase if needed)
+            await status_callback("pushing")
+            
+            result = await agent.commit_and_push(
+                repo_slug=task.repo_slug,
+                pr_id=task.pr_id,
+                comment_id=task.comment_id,
+                proposed_changes=task.proposed_changes,
+                commit_message=commit_message,
+                task_id=task_id,
+                branch=task.pr_branch,
+            )
+            
+            if result.get("error"):
+                task.proposed_changes = {
+                    **(task.proposed_changes or {}),
+                    "approval_error": result.get("error")
+                }
+                db.commit()
+                await broadcast_update("task_error", {"id": task_id, "error": result.get("error")})
+                return {"error": result.get("error")}
+            
+            task.commit_hash = result.get("commit_hash")
+            
+            # Step 3: Resolve the comment
+            await status_callback("resolving")
+            
+            resolve_message = f"Fixed in commit {task.commit_hash}"
+            if commit_message:
+                resolve_message = f"{commit_message}\n\nAddressed in commit: {task.commit_hash}"
+            
+            resolve_result = await agent.resolve_comment(
+                repo_slug=task.repo_slug,
+                pr_id=task.pr_id,
+                comment_id=task.comment_id,
+                reply_message=resolve_message,
+            )
+            
+            if not resolve_result.get("success"):
+                logging.warning(f"Task {task_id}: Commit pushed but failed to resolve comment: {resolve_result.get('error')}")
+                task.proposed_changes = {
+                    **(task.proposed_changes or {}),
+                    "resolve_warning": f"Code pushed but failed to resolve comment: {resolve_result.get('error')}"
+                }
+        else:
+            # Post rejection reply and resolve
+            await status_callback("resolving")
+            
+            rejection_message = task.proposed_changes.get("message", "") if task.proposed_changes else ""
+            result = await agent.post_rejection(
+                repo_slug=task.repo_slug,
+                pr_id=task.pr_id,
+                comment_id=task.comment_id,
+                rejection_message=rejection_message,
+            )
+            
+            if not result.get("success") and not result.get("partial_success"):
+                error = result.get("error") or "Failed to post rejection"
+                task.proposed_changes = {
+                    **(task.proposed_changes or {}),
+                    "approval_error": error
+                }
+                db.commit()
+                await broadcast_update("task_error", {"id": task_id, "error": error})
+                return {"error": error}
+            
+            if result.get("partial_success"):
+                logging.warning(f"Task {task_id}: Rejection posted but failed to resolve: {result.get('error')}")
+                task.proposed_changes = {
+                    **(task.proposed_changes or {}),
+                    "resolve_warning": result.get("error")
+                }
+        
+        # Mark task as done
+        task.record_state_change(ModelTaskStatus.DONE.value, trigger="approve_queued")
+        
+        # Clear queue info from proposed_changes
+        if task.proposed_changes:
+            task.proposed_changes.pop("queue_position", None)
+            task.proposed_changes.pop("queued_at", None)
+        
+        db.commit()
+        
+        await broadcast_update("task_updated", task.to_dict())
+        
+        return {
+            "success": True,
+            "commit_hash": task.commit_hash,
+        }
+        
+    except Exception as e:
+        logging.error(f"Failed to process queued approval for task {task_id}: {e}", exc_info=True)
+        task = db.query(Task).filter(Task.id == task_id).first()
+        if task:
+            task.proposed_changes = {
+                **(task.proposed_changes or {}),
+                "approval_error": str(e)
+            }
+            db.commit()
+            await broadcast_update("task_error", {"id": task_id, "error": str(e)})
+        return {"error": str(e)}
+    finally:
+        db.close()
+
+
 async def sync_bitbucket_comments(user_id: Optional[str] = None):
     """
     Sync with Bitbucket to fetch new unresolved comments and update resolution status.
@@ -1858,7 +2098,9 @@ async def sync_bitbucket_comments(user_id: Optional[str] = None):
                 archived_count += 1
                 logger.info(f"Auto-archived task {task.id} - PR no longer open")
         
-        # Auto-cleanup: archive old done tasks
+        # Auto-cleanup: archive old done tasks ONLY if their PR is also closed
+        # Tasks should persist until the PR is merged/closed, then they get archived
+        # This ensures we don't lose done tasks while the PR is still open
         DONE_RETENTION_DAYS = int(os.getenv("DONE_RETENTION_DAYS", "7"))
         cutoff = datetime.now() - timedelta(days=DONE_RETENTION_DAYS)
         
@@ -1869,9 +2111,12 @@ async def sync_bitbucket_comments(user_id: Optional[str] = None):
         
         cleanup_count = 0
         for task in old_done:
-            task.record_state_change(ModelTaskStatus.ARCHIVED.value, trigger="auto_cleanup")
-            cleanup_count += 1
-            logger.info(f"Auto-archived old done task: {task.id}")
+            # Only archive if the PR is also closed (not in open_pr_keys)
+            pr_key = f"{task.repo_slug}_{task.pr_id}"
+            if pr_key not in open_pr_keys:
+                task.record_state_change(ModelTaskStatus.ARCHIVED.value, trigger="auto_cleanup")
+                cleanup_count += 1
+                logger.info(f"Auto-archived old done task (PR closed): {task.id}")
         
         db.commit()
         
@@ -1900,6 +2145,447 @@ async def sync_bitbucket_comments(user_id: Optional[str] = None):
         await broadcast_update("sync_error", {"error": str(e)})
     finally:
         db.close()
+
+
+# ============== PUSH QUEUE ENDPOINTS ==============
+
+
+@app.get("/api/queue/status")
+async def get_queue_status(
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Get the status of the push queue for the current user.
+    
+    Returns:
+    - queues: List of active queues by (repo, branch)
+    - items: All queued/processing items
+    - total_pending: Total items waiting in queue
+    - total_processing: Total items currently being processed
+    """
+    return push_queue.get_queue_status(user_id=str(current_user.id))
+
+
+@app.get("/api/queue/task/{task_id}")
+async def get_queue_item_status(
+    task_id: str,
+    current_user: User = Depends(get_current_user),
+):
+    """Get the queue status of a specific task."""
+    status = push_queue.get_item_status(task_id)
+    if not status:
+        raise HTTPException(status_code=404, detail="Task not in queue")
+    
+    # Verify user owns this task
+    if status.get("user_id") != str(current_user.id):
+        raise HTTPException(status_code=403, detail="Access denied")
+    
+    return status
+
+
+@app.post("/api/queue/task/{task_id}/cancel")
+async def cancel_queued_task(
+    task_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Cancel a task that is waiting in the push queue.
+    
+    Only works for tasks that are still queued (not currently processing).
+    """
+    # Verify user owns this task
+    task = db.query(Task).filter(Task.id == task_id, Task.user_id == current_user.id).first()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    
+    # Try to cancel in queue
+    success = await push_queue.cancel(task_id)
+    
+    if not success:
+        raise HTTPException(
+            status_code=400, 
+            detail="Task cannot be cancelled (not in queue or already processing)"
+        )
+    
+    # Clear queue info from task
+    if task.proposed_changes:
+        task.proposed_changes.pop("queue_position", None)
+        task.proposed_changes.pop("queued_at", None)
+        task.proposed_changes["cancelled"] = True
+        task.proposed_changes["cancelled_at"] = datetime.now().isoformat()
+    
+    db.commit()
+    
+    await broadcast_update("task_updated", task.to_dict())
+    
+    return {"success": True, "message": f"Task {task_id} cancelled from queue"}
+
+
+@app.get("/api/queue/branch/{repo_slug}/{branch:path}")
+async def get_branch_queue(
+    repo_slug: str,
+    branch: str,
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Get all queued items for a specific branch.
+    
+    Args:
+        repo_slug: Repository slug
+        branch: Branch name (can contain slashes)
+    """
+    return push_queue.get_queue_for_branch(
+        user_id=str(current_user.id),
+        repo_slug=repo_slug,
+        branch=branch,
+    )
+
+
+# ============== PR REBASE ENDPOINTS ==============
+
+
+@app.get("/api/prs")
+async def get_pull_requests(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Get all open pull requests for the current user with chain info and rebase status.
+    """
+    from services.rebase_service import RebaseService
+    
+    rebase_service = RebaseService(db=db, user=current_user)
+    prs = await rebase_service.get_all_prs()
+    return prs
+
+
+@app.get("/api/prs/{repo_slug}/{pr_id}/commits")
+async def get_pr_commits(
+    repo_slug: str,
+    pr_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Get commits for a specific PR (for squash preview).
+    """
+    from services.rebase_service import RebaseService
+    
+    rebase_service = RebaseService(db=db, user=current_user)
+    commits = await rebase_service.get_pr_commits(repo_slug, pr_id)
+    return commits
+
+
+@app.post("/api/rebase/{repo_slug}/{pr_id}")
+async def rebase_pr(
+    repo_slug: str,
+    pr_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Rebase a PR's source branch onto its destination branch.
+    """
+    from services.rebase_service import RebaseService
+    
+    rebase_service = RebaseService(db=db, user=current_user)
+    result = await rebase_service.rebase_pr(repo_slug, pr_id)
+    
+    if not result.success and not result.conflicts:
+        raise HTTPException(status_code=400, detail=result.error or result.message)
+    
+    return {
+        "success": result.success,
+        "message": result.message,
+        "new_commit_hash": result.new_commit_hash,
+        "conflicts": {
+            "pr_id": result.conflicts.pr_id,
+            "repo_slug": result.conflicts.repo_slug,
+            "in_progress": result.conflicts.in_progress,
+            "files": [{"path": f.path, "ours": f.ours, "theirs": f.theirs, "base": f.base} for f in result.conflicts.files],
+            "current_step": result.conflicts.current_step,
+            "total_steps": result.conflicts.total_steps,
+        } if result.conflicts else None,
+        "error": result.error,
+    }
+
+
+class SquashRebaseRequest(BaseModel):
+    squash_message: str
+
+
+@app.post("/api/rebase/{repo_slug}/{pr_id}/squash")
+async def squash_rebase_pr(
+    repo_slug: str,
+    pr_id: int,
+    request: SquashRebaseRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Squash all commits and rebase onto destination.
+    """
+    from services.rebase_service import RebaseService
+    
+    rebase_service = RebaseService(db=db, user=current_user)
+    result = await rebase_service.squash_rebase_pr(repo_slug, pr_id, request.squash_message)
+    
+    if not result.success and not result.conflicts:
+        raise HTTPException(status_code=400, detail=result.error or result.message)
+    
+    return {
+        "success": result.success,
+        "message": result.message,
+        "new_commit_hash": result.new_commit_hash,
+        "conflicts": {
+            "pr_id": result.conflicts.pr_id,
+            "repo_slug": result.conflicts.repo_slug,
+            "in_progress": result.conflicts.in_progress,
+            "files": [{"path": f.path, "ours": f.ours, "theirs": f.theirs, "base": f.base} for f in result.conflicts.files],
+        } if result.conflicts else None,
+        "error": result.error,
+    }
+
+
+@app.post("/api/rebase/{repo_slug}/{pr_id}/sync-main")
+async def sync_pr_with_main(
+    repo_slug: str,
+    pr_id: int,
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Sync a PR with the main/master branch using cursor-agent.
+    
+    This creates a clean workspace, uses cursor-agent to perform the rebase
+    (handling any conflicts intelligently), and pushes the result.
+    """
+    from services.agent_trigger import AgentTrigger
+    
+    # Create a unique sync operation ID for tracking
+    import uuid
+    sync_id = f"sync_{repo_slug}_{pr_id}_{uuid.uuid4().hex[:8]}"
+    
+    # Track sync progress in memory (could be moved to DB for persistence)
+    sync_status = {
+        "id": sync_id,
+        "repo_slug": repo_slug,
+        "pr_id": pr_id,
+        "status": "starting",
+        "progress": 0,
+        "message": "Starting sync with main...",
+    }
+    
+    async def run_sync():
+        """Run the sync operation in the background."""
+        nonlocal sync_status
+        
+        # Create a new database session for the background task
+        from database import SessionLocal
+        bg_db = SessionLocal()
+        
+        try:
+            # Reload the user in this session
+            user = bg_db.query(User).filter(User.id == current_user.id).first()
+            if not user:
+                sync_status["status"] = "error"
+                sync_status["message"] = "User not found"
+                await broadcast_update("sync_error", sync_status)
+                return
+            
+            agent = AgentTrigger(user=user, db=bg_db)
+            
+            async def update_progress(stage: str, percent: int):
+                sync_status["status"] = stage
+                sync_status["progress"] = percent
+                sync_status["message"] = f"Sync in progress: {stage}"
+                await broadcast_update("sync_progress", sync_status)
+            
+            async def stream_log(line: str, stream_type: str):
+                # Broadcast log lines for real-time monitoring
+                await broadcast_update("sync_log", {
+                    "id": sync_id,
+                    "line": line,
+                    "stream_type": stream_type,
+                })
+            
+            result = await agent.sync_with_main(
+                repo_slug=repo_slug,
+                pr_id=pr_id,
+                progress_callback=update_progress,
+                log_callback=stream_log,
+            )
+            
+            if result.get("success"):
+                sync_status["status"] = "completed"
+                sync_status["progress"] = 100
+                sync_status["message"] = result.get("message", "Sync completed successfully")
+                sync_status["new_commit_hash"] = result.get("new_commit_hash")
+                await broadcast_update("sync_completed", sync_status)
+            else:
+                sync_status["status"] = "error"
+                sync_status["message"] = result.get("message", "Sync failed")
+                sync_status["error"] = result.get("error")
+                await broadcast_update("sync_error", sync_status)
+                
+        except Exception as e:
+            logging.error(f"Sync with main failed: {e}", exc_info=True)
+            sync_status["status"] = "error"
+            sync_status["message"] = f"Sync failed: {str(e)}"
+            sync_status["error"] = str(e)
+            await broadcast_update("sync_error", sync_status)
+        finally:
+            bg_db.close()
+    
+    # Start the sync in the background
+    background_tasks.add_task(run_sync)
+    
+    # Return immediately with the sync ID for tracking
+    return {
+        "success": True,
+        "message": "Sync operation started",
+        "sync_id": sync_id,
+        "status": "starting",
+    }
+
+
+@app.post("/api/rebase/chain/{repo_slug}/{pr_id}")
+async def cascade_rebase_chain(
+    repo_slug: str,
+    pr_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Cascade rebase an entire PR chain starting from the root.
+    """
+    from services.rebase_service import RebaseService
+    
+    rebase_service = RebaseService(db=db, user=current_user)
+    result = await rebase_service.cascade_rebase_chain(repo_slug, pr_id)
+    
+    if not result.success and not result.conflicts:
+        raise HTTPException(status_code=400, detail=result.error or result.message)
+    
+    return {
+        "success": result.success,
+        "message": result.message,
+        "new_commit_hash": result.new_commit_hash,
+        "conflicts": {
+            "pr_id": result.conflicts.pr_id,
+            "repo_slug": result.conflicts.repo_slug,
+            "in_progress": result.conflicts.in_progress,
+            "files": [{"path": f.path, "ours": f.ours, "theirs": f.theirs, "base": f.base} for f in result.conflicts.files],
+        } if result.conflicts else None,
+        "error": result.error,
+    }
+
+
+@app.get("/api/conflicts/{repo_slug}/{pr_id}")
+async def get_conflict_state(
+    repo_slug: str,
+    pr_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Get the current conflict state for a PR if a rebase is in progress.
+    """
+    from services.rebase_service import RebaseService
+    
+    rebase_service = RebaseService(db=db, user=current_user)
+    conflict_state = await rebase_service.get_conflict_state(repo_slug, pr_id)
+    
+    if not conflict_state:
+        return {
+            "pr_id": pr_id,
+            "repo_slug": repo_slug,
+            "in_progress": False,
+            "files": [],
+            "current_step": 0,
+            "total_steps": 0,
+        }
+    
+    return {
+        "pr_id": conflict_state.pr_id,
+        "repo_slug": conflict_state.repo_slug,
+        "in_progress": conflict_state.in_progress,
+        "files": [
+            {"path": f.path, "ours": f.ours, "theirs": f.theirs, "base": f.base, "resolved": f.resolved}
+            for f in conflict_state.files
+        ],
+        "current_step": conflict_state.current_step,
+        "total_steps": conflict_state.total_steps,
+    }
+
+
+class ConflictResolution(BaseModel):
+    path: str
+    content: str
+
+
+class ResolveConflictsRequest(BaseModel):
+    resolutions: list[ConflictResolution]
+
+
+@app.post("/api/conflicts/{repo_slug}/{pr_id}/resolve")
+async def resolve_conflicts(
+    repo_slug: str,
+    pr_id: int,
+    request: ResolveConflictsRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Submit conflict resolutions and continue the rebase.
+    """
+    from services.rebase_service import RebaseService
+    
+    rebase_service = RebaseService(db=db, user=current_user)
+    result = await rebase_service.resolve_conflicts(
+        repo_slug, 
+        pr_id, 
+        [{"path": r.path, "content": r.content} for r in request.resolutions]
+    )
+    
+    if not result.success and not result.conflicts:
+        raise HTTPException(status_code=400, detail=result.error or result.message)
+    
+    return {
+        "success": result.success,
+        "message": result.message,
+        "new_commit_hash": result.new_commit_hash,
+        "conflicts": {
+            "pr_id": result.conflicts.pr_id,
+            "repo_slug": result.conflicts.repo_slug,
+            "in_progress": result.conflicts.in_progress,
+            "files": [{"path": f.path, "ours": f.ours, "theirs": f.theirs, "base": f.base} for f in result.conflicts.files],
+        } if result.conflicts else None,
+        "error": result.error,
+    }
+
+
+@app.post("/api/conflicts/{repo_slug}/{pr_id}/abort")
+async def abort_rebase(
+    repo_slug: str,
+    pr_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Abort an in-progress rebase.
+    """
+    from services.rebase_service import RebaseService
+    
+    rebase_service = RebaseService(db=db, user=current_user)
+    result = await rebase_service.abort_rebase(repo_slug, pr_id)
+    
+    if not result.get("success"):
+        raise HTTPException(status_code=400, detail=result.get("error", "Failed to abort rebase"))
+    
+    return result
 
 
 # ============== HEALTH CHECK ==============

@@ -1007,6 +1007,281 @@ Write ONLY the reply text, no explanation or markdown formatting. Keep it profes
                 "message": "Failed to post rejection reply",
             }
     
+    async def sync_with_main(
+        self,
+        repo_slug: str,
+        pr_id: int,
+        progress_callback: Optional[Callable] = None,
+        log_callback: Optional[Callable] = None,
+    ) -> dict:
+        """
+        Sync a PR branch with main/destination branch using cursor-agent.
+        
+        Creates a clean workspace, uses cursor-agent to perform the rebase,
+        handles any conflicts intelligently, and pushes the result.
+        
+        Args:
+            repo_slug: Repository slug
+            pr_id: Pull request ID
+            progress_callback: Optional async callback(stage: str, percent: int) for progress updates
+            log_callback: Optional async callback(line: str, stream_type: str) for streaming agent logs
+            
+        Returns:
+            Dict with sync result including success status and any error messages
+        """
+        # Generate a unique task_id for this sync operation
+        import uuid
+        task_id = f"sync_main_pr{pr_id}_{uuid.uuid4().hex[:8]}"
+        
+        # Report progress: starting
+        if progress_callback:
+            await progress_callback("starting", 5)
+        
+        # Get the PR branch and destination info from Bitbucket
+        try:
+            bitbucket = BitbucketSyncService(user=self.user, db=self.db)
+            pr_details = await bitbucket.get_pr_details(repo_slug, pr_id)
+            
+            if not pr_details:
+                return {
+                    "success": False,
+                    "error": "PR not found",
+                    "message": "Could not find the pull request",
+                }
+            
+            source_branch = pr_details.get("source_branch", "")
+            destination_branch = pr_details.get("destination_branch", "main")
+            
+            if not source_branch:
+                return {
+                    "success": False,
+                    "error": "Branch info not found",
+                    "message": "Could not determine the PR source branch",
+                }
+            
+            if log_callback:
+                await log_callback(f"Syncing {source_branch} with {destination_branch}...", "stdout")
+            
+        except Exception as e:
+            logger.error(f"Failed to get PR details: {e}")
+            return {
+                "success": False,
+                "error": str(e),
+                "message": "Failed to get PR details from Bitbucket",
+            }
+        
+        # Report progress: creating workspace
+        if progress_callback:
+            await progress_callback("creating_workspace", 10)
+        
+        # Create clean task workspace
+        repo_path = None
+        try:
+            repo_path = await self._ensure_repo_synced(repo_slug, source_branch, task_id)
+            logger.info(f"Created clean workspace at {repo_path} for sync operation")
+            
+            if log_callback:
+                await log_callback(f"Created clean workspace for {repo_slug}", "stdout")
+                
+        except Exception as e:
+            logger.error(f"Failed to create workspace for sync: {e}")
+            return {
+                "success": False,
+                "error": str(e),
+                "message": "Failed to create clean workspace for sync operation",
+            }
+        
+        # Report progress: running agent
+        if progress_callback:
+            await progress_callback("syncing", 20)
+        
+        # Build the prompt for cursor-agent to perform the rebase
+        prompt = self._build_sync_main_prompt(
+            repo_slug=repo_slug,
+            pr_id=pr_id,
+            source_branch=source_branch,
+            destination_branch=destination_branch,
+        )
+        
+        try:
+            if log_callback:
+                await log_callback("Starting cursor-agent for sync operation...", "stdout")
+            
+            # Call cursor-agent to perform the rebase
+            agent_output = await self._call_cursor_agent_for_fix(
+                prompt=prompt,
+                repo_path=repo_path,
+                progress_callback=progress_callback,
+                log_callback=log_callback,
+            )
+            
+            # Report progress: pushing
+            if progress_callback:
+                await progress_callback("pushing", 80)
+            
+            if log_callback:
+                await log_callback("Pushing synced branch to remote...", "stdout")
+            
+            # Push the changes using force-with-lease to handle rebased history
+            if self.user and self.db:
+                from services.workspace_manager import (
+                    get_task_workspace_path,
+                    cleanup_task_workspace,
+                    run_git_command,
+                    get_valid_access_token,
+                    BITBUCKET_WORKSPACE,
+                    _use_ssh_for_clone,
+                    _get_ssh_clone_url,
+                    _get_clone_credentials,
+                )
+                
+                user_id = str(self.user.id)
+                task_workspace_path = get_task_workspace_path(user_id, task_id, repo_slug)
+                
+                # Update remote URL with credentials
+                if _use_ssh_for_clone():
+                    remote_url = _get_ssh_clone_url(repo_slug)
+                else:
+                    from services.bitbucket_auth import get_valid_access_token
+                    access_token = await get_valid_access_token(self.db, self.user)
+                    
+                    if access_token:
+                        remote_url = f"https://x-token-auth:{access_token}@bitbucket.org/{BITBUCKET_WORKSPACE}/{repo_slug}.git"
+                    else:
+                        legacy_creds = _get_clone_credentials()
+                        if legacy_creds:
+                            from urllib.parse import quote
+                            username, password = legacy_creds
+                            remote_url = f"https://{quote(username, safe='')}:{quote(password, safe='')}@bitbucket.org/{BITBUCKET_WORKSPACE}/{repo_slug}.git"
+                        else:
+                            raise Exception("Bitbucket credentials not configured")
+                
+                await run_git_command(
+                    ["git", "remote", "set-url", "origin", remote_url],
+                    task_workspace_path
+                )
+                
+                # Force push with lease (safe force push for rebased branch)
+                stdout, stderr, returncode = await run_git_command(
+                    ["git", "push", "--force-with-lease", "origin", source_branch],
+                    task_workspace_path
+                )
+                
+                if returncode != 0:
+                    # If force-with-lease fails, the remote changed
+                    logger.error(f"Push failed: {stderr}")
+                    return {
+                        "success": False,
+                        "error": f"Push failed: {stderr}",
+                        "message": "Failed to push synced branch. The remote branch may have changed.",
+                    }
+                
+                # Get the new commit hash
+                stdout, _, _ = await run_git_command(
+                    ["git", "rev-parse", "--short", "HEAD"],
+                    task_workspace_path
+                )
+                new_commit_hash = stdout.strip()
+                
+                # Cleanup the task workspace
+                await cleanup_task_workspace(user_id, task_id, repo_slug)
+                logger.info(f"Cleaned up sync workspace for task {task_id}")
+                
+                if log_callback:
+                    await log_callback(f"Successfully synced! New HEAD: {new_commit_hash}", "stdout")
+                
+                # Report progress: completed
+                if progress_callback:
+                    await progress_callback("completed", 100)
+                
+                return {
+                    "success": True,
+                    "message": f"Successfully synced {source_branch} with {destination_branch}",
+                    "new_commit_hash": new_commit_hash,
+                    "agent_output": agent_output,
+                }
+            else:
+                # Legacy mode
+                success, output = await self._run_git_command(
+                    repo_path, "push", "--force-with-lease", "origin", source_branch
+                )
+                
+                if not success:
+                    return {
+                        "success": False,
+                        "error": output,
+                        "message": "Failed to push synced branch",
+                    }
+                
+                success, commit_hash = await self._run_git_command(
+                    repo_path, "rev-parse", "--short", "HEAD"
+                )
+                
+                if progress_callback:
+                    await progress_callback("completed", 100)
+                
+                return {
+                    "success": True,
+                    "message": f"Successfully synced {source_branch} with {destination_branch}",
+                    "new_commit_hash": commit_hash.strip() if success else None,
+                    "agent_output": agent_output,
+                }
+                
+        except Exception as e:
+            logger.error(f"Sync with main failed: {e}", exc_info=True)
+            
+            # Cleanup workspace on failure
+            if self.user and repo_path:
+                try:
+                    from services.workspace_manager import cleanup_task_workspace
+                    await cleanup_task_workspace(str(self.user.id), task_id, repo_slug)
+                except Exception as cleanup_error:
+                    logger.warning(f"Failed to cleanup sync workspace: {cleanup_error}")
+            
+            if progress_callback:
+                await progress_callback("completed", 100)
+            
+            return {
+                "success": False,
+                "error": str(e),
+                "message": f"Sync with main failed: {str(e)}",
+            }
+    
+    def _build_sync_main_prompt(
+        self,
+        repo_slug: str,
+        pr_id: int,
+        source_branch: str,
+        destination_branch: str,
+    ) -> str:
+        """Build the prompt for cursor-agent to sync a branch with main."""
+        return f"""You need to sync a PR branch with its destination branch by rebasing.
+
+Repository: {repo_slug}
+PR ID: {pr_id}
+Source Branch: {source_branch}
+Destination Branch: {destination_branch}
+
+Instructions:
+1. First, fetch the latest changes from origin:
+   git fetch origin
+
+2. Rebase the current branch onto the destination branch:
+   git rebase origin/{destination_branch}
+
+3. If there are any merge conflicts:
+   - Analyze the conflicts carefully
+   - Resolve them by keeping the appropriate changes
+   - Use `git add <file>` to mark conflicts as resolved
+   - Use `git rebase --continue` to continue the rebase
+
+4. If the rebase succeeds without conflicts, the branch is ready to be pushed.
+
+5. Do NOT commit anything new - just complete the rebase.
+6. Do NOT push - the system will handle that after you complete the rebase.
+
+Focus on completing the rebase cleanly. If conflicts are too complex to resolve automatically, explain what the conflicts are."""
+
     async def resolve_comment(
         self,
         repo_slug: str,

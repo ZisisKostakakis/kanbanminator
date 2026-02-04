@@ -43,7 +43,7 @@ function AppContent() {
     return <LoginPage />;
   }
 
-  // Show main app
+  // Show main app (Kanban board with integrated PR Manager tab)
   return <KanbanBoard />;
 }
 

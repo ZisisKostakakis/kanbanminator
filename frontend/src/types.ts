@@ -103,6 +103,54 @@ export interface ProposedChanges {
   // Agent progress tracking
   stage?: AgentStage;
   progress?: number; // 0-100
+  // Push queue tracking
+  queue_position?: number;
+  queued_at?: string;
+  cancelled?: boolean;
+  cancelled_at?: string;
+  approval_error?: string;
+  resolve_warning?: string;
+}
+
+// ============== PUSH QUEUE TYPES ==============
+
+export type QueueItemStatus = 
+  | 'queued'
+  | 'processing'
+  | 'committing'
+  | 'pushing'
+  | 'rebasing'
+  | 'resolving'
+  | 'completed'
+  | 'failed'
+  | 'cancelled';
+
+export interface QueueItem {
+  task_id: string;
+  user_id: string;
+  repo_slug: string;
+  branch: string;
+  commit_message: string | null;
+  action_type: string;
+  status: QueueItemStatus;
+  error: string | null;
+  created_at: string;
+  started_at: string | null;
+  completed_at: string | null;
+  position: number;
+  commit_hash: string | null;
+}
+
+export interface QueueStatus {
+  queues: Array<{
+    repo_slug: string;
+    branch: string;
+    pending: number;
+    processing: boolean;
+  }>;
+  items: QueueItem[];
+  total_pending: number;
+  total_processing: number;
 }
 
 // Column keys for the Kanban board (excludes 'archived')
@@ -152,9 +200,10 @@ export interface SyncConfig {
 
 export interface BulkActionRequest {
   task_ids: string[];
-  action: 'accept' | 'reject' | 'move_to_comments' | 'move_to_todo' | 'archive' | 'ignore' | 'unignore';
+  action: 'accept' | 'reject' | 'approve' | 'move_to_comments' | 'move_to_todo' | 'archive' | 'ignore' | 'unignore';
   custom_instructions?: string;
   reason?: string;
+  commit_message?: string;
 }
 
 export interface BulkActionResponse {
@@ -162,6 +211,7 @@ export interface BulkActionResponse {
   processed: number;
   failed: number;
   errors: string[];
+  queued?: Array<{ task_id: string; position: number; branch: string }>;
 }
 
 // ============== CONFIG TYPES ==============
@@ -219,4 +269,86 @@ export interface QuickReplyUpdate {
   message?: string;
   action?: 'reply_only' | 'reply_and_resolve';
   order?: number;
+}
+
+// ============== PR REBASE TYPES ==============
+
+export interface Commit {
+  hash: string;
+  message: string;
+  author: string;
+  date: string;
+}
+
+export interface ChainInfo {
+  is_root: boolean;
+  parent_pr_id: number | null;
+  child_pr_ids: number[];
+  chain_depth: number;
+  chain_id: string | null;
+}
+
+export interface RebaseStatus {
+  needs_rebase: boolean;
+  behind_count: number;
+  has_conflicts: boolean;
+  conflict_files?: string[];
+  in_progress: boolean;
+}
+
+export interface PullRequest {
+  id: number;
+  repo_slug: string;
+  workspace?: string;  // Bitbucket workspace for URL generation
+  title: string;
+  source_branch: string;
+  destination_branch: string;
+  author: string;
+  state: 'OPEN' | 'MERGED' | 'DECLINED';
+  has_conflicts: boolean;
+  chain_info: ChainInfo;
+  rebase_status: RebaseStatus;
+  commits: Commit[];
+  created_on: string;
+  updated_on: string;
+}
+
+export interface ConflictFile {
+  path: string;
+  ours: string;
+  theirs: string;
+  base: string;
+  resolved?: string;
+}
+
+export interface ConflictState {
+  pr_id: number;
+  repo_slug: string;
+  in_progress: boolean;
+  files: ConflictFile[];
+  current_step: number;
+  total_steps: number;
+}
+
+export interface RebaseOperation {
+  pr_id: number;
+  repo_slug: string;
+  operation: 'rebase' | 'squash' | 'cascade' | 'sync_main';
+  squash_message?: string;
+  onto_branch?: string;
+}
+
+export interface RebaseResult {
+  success: boolean;
+  message: string;
+  new_commit_hash?: string;
+  conflicts?: ConflictState;
+  error?: string;
+}
+
+export interface PRChain {
+  id: string;
+  root_pr_id: number;
+  prs: PullRequest[];
+  needs_cascade_rebase: boolean;
 }

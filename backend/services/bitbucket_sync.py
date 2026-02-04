@@ -800,6 +800,69 @@ class BitbucketSyncService:
             "has_conflicts": has_conflicts,
         }
     
+    async def get_branch_behind_count(
+        self, 
+        repo_slug: str, 
+        source_branch: str, 
+        destination_branch: str, 
+        for_author: bool = True
+    ) -> int:
+        """
+        Get the number of commits the source branch is behind the destination branch.
+        
+        Uses Bitbucket API to compare branches and count commits that are in 
+        destination but not in source.
+        
+        Args:
+            repo_slug: Repository slug
+            source_branch: The PR's source branch
+            destination_branch: The PR's destination/target branch
+            for_author: Whether this is for the author's PR (for stats)
+            
+        Returns:
+            Number of commits behind (0 if up-to-date, -1 if unable to determine)
+        """
+        try:
+            import urllib.parse
+            
+            # URL encode branch names
+            source_encoded = urllib.parse.quote(source_branch, safe='')
+            dest_encoded = urllib.parse.quote(destination_branch, safe='')
+            
+            # Use the commits endpoint with include/exclude to get commits in destination but not in source
+            # This gives us commits that the source branch is missing (behind count)
+            endpoint = f"/repositories/{self.workspace}/{repo_slug}/commits?include={dest_encoded}&exclude={source_encoded}&pagelen=1"
+            
+            result = await self._api_request(endpoint, category="branch_compare", for_author=for_author)
+            
+            if isinstance(result, dict) and "error" in result:
+                logger.debug(f"Branch compare failed for {repo_slug}/{source_branch}..{destination_branch}: {result}")
+                return -1
+            
+            # The 'size' field in the response tells us the total count
+            # If not available, we can count from 'values' but that's paginated
+            if "size" in result:
+                behind_count = result["size"]
+                logger.debug(f"Branch {source_branch} is {behind_count} commits behind {destination_branch}")
+                return behind_count
+            
+            # Fallback: if size isn't available, check if there are any commits
+            values = result.get("values", [])
+            if not values:
+                return 0
+            
+            # If there are commits but no size, we need to paginate to count
+            # For now, return an estimate based on whether there's a next page
+            if result.get("next"):
+                # There are more pages, so at least more than pagelen commits
+                return len(values) + 1  # Indicate there are more
+            
+            return len(values)
+            
+        except Exception as e:
+            logger.warning(f"Failed to get behind count for {repo_slug}/{source_branch}..{destination_branch}: {e}")
+            return -1
+
     async def check_pr_has_conflicts(self, repo_slug: str, source_branch: str, destination_branch: str, for_author: bool = True) -> bool:
         """
         Check if a PR has merge conflicts using the diffstat endpoint with branch specs.

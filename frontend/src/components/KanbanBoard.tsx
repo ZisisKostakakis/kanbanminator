@@ -7,9 +7,13 @@ import { SettingsModal } from './SettingsModal';
 import { CustomInstructionsModal } from './CustomInstructionsModal';
 import { ConflictWarningModal } from './ConflictWarningModal';
 import { FlappyKanban } from './FlappyKanban';
+import { PRRebasePage } from './PRRebasePage';
 import { useApp } from '../context/AppContext';
 import { useUndoRedo } from '../context/UndoRedoContext';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
+
+// Tab types for the main view
+type ViewTab = 'board' | 'prs';
 import { 
   notifyNewComments, 
   notifyTaskComplete, 
@@ -35,7 +39,7 @@ import {
   applyQuickReply,
   ignoreTask,
 } from '../api';
-import type { Task, TasksByColumn, Column, ColumnKey, BuildsByPR, PRMetadataByPR, QuickReply, AgentLogEntry, AgentLogsByTask } from '../types';
+import type { Task, TasksByColumn, Column, ColumnKey, BuildsByPR, PRMetadataByPR, QuickReply, AgentLogEntry, AgentLogsByTask, QueueItem } from '../types';
 
 // Patterns to identify automated bot/CI comments
 const BOT_AUTHOR_PATTERNS = [
@@ -167,6 +171,8 @@ export function KanbanBoard() {
   const [conflictWarningTask, setConflictWarningTask] = useState<Task | null>(null);
   const [showGame, setShowGame] = useState(false);
   const [agentLogs, setAgentLogs] = useState<AgentLogsByTask>({});
+  const [queuedTasks, setQueuedTasks] = useState<Map<string, QueueItem>>(new Map());
+  const [activeTab, setActiveTab] = useState<ViewTab>('board');
   
   // Get context for selection mode, settings, and filters
   const {
@@ -184,15 +190,13 @@ export function KanbanBoard() {
     dateRangeFilter,
     sortBy,
     sortAscending,
+    showIgnored,
+    refreshIgnoredCount,
+    // PR data for the PR Manager tab
+    prData,
+    prDataLoading,
+    refreshPRData,
   } = useApp();
-
-  // On mount, load tasks, quick replies, and cached builds/metadata
-  // This ensures labels (conflicts, builds, chains) persist across login/logout
-  useEffect(() => {
-    loadTasks();
-    loadQuickReplies();
-    loadBuildsAndMetadata();
-  }, []);
 
   const loadQuickReplies = async () => {
     try {
@@ -302,6 +306,44 @@ export function KanbanBoard() {
           // Keep logs for a bit so user can review, then clear
           // (Logs will be cleared when task moves to different status)
         }
+      } else if (data.type === 'push_queue_update') {
+        // Handle push queue updates
+        const queueData = data.data as { type: string; item?: QueueItem; task_id?: string };
+        
+        if (queueData.type === 'item_queued' || queueData.type === 'item_status') {
+          if (queueData.item) {
+            setQueuedTasks((prev) => {
+              const next = new Map(prev);
+              next.set(queueData.item!.task_id, queueData.item!);
+              return next;
+            });
+          }
+        } else if (queueData.type === 'item_cancelled') {
+          if (queueData.task_id) {
+            setQueuedTasks((prev) => {
+              const next = new Map(prev);
+              next.delete(queueData.task_id!);
+              return next;
+            });
+            loadTasks();
+          }
+        } else if (queueData.item?.status === 'completed' || queueData.item?.status === 'failed') {
+          // Remove completed/failed items from queue tracking
+          if (queueData.item) {
+            setQueuedTasks((prev) => {
+              const next = new Map(prev);
+              next.delete(queueData.item!.task_id);
+              return next;
+            });
+          }
+          loadTasks();
+        }
+      } else if (data.type === 'task_queued') {
+        // Task was added to push queue
+        const queuedData = data.data as { id?: string; position?: number; branch?: string };
+        if (queuedData?.id) {
+          loadTasks();
+        }
       }
     });
 
@@ -407,9 +449,9 @@ export function KanbanBoard() {
     setTasks(filtered);
   }, [botFilterMode, allTasks, applyFilters, searchQuery, repoFilter, authorFilter, dateRangeFilter, sortBy, sortAscending]);
 
-  const loadTasks = async () => {
+  const loadTasks = useCallback(async () => {
     try {
-      const data = await fetchTasks();
+      const data = await fetchTasks(showIgnored);
       const unresolvedData: TasksByColumn = {
         comments: (data.comments || []).filter((t: Task) => !t.comment_resolved),
         todo: (data.todo || []).filter((t: Task) => !t.comment_resolved),
@@ -440,7 +482,29 @@ export function KanbanBoard() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [showIgnored, applyFilters, botFilterMode]);
+  
+  // Refresh ignored count when tasks are loaded or showIgnored changes
+  useEffect(() => {
+    refreshIgnoredCount();
+  }, [showIgnored, refreshIgnoredCount]);
+
+  // On mount, load quick replies, builds/metadata, and PR data
+  useEffect(() => {
+    loadQuickReplies();
+    loadBuildsAndMetadata();
+    // Load PR data in the background so it's ready when user switches to PR Manager tab
+    if (prData.length === 0 && !prDataLoading) {
+      refreshPRData();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Load tasks on mount and when showIgnored changes
+  useEffect(() => {
+    loadTasks();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showIgnored]);
 
   const handleSync = async () => {
     setSyncing(true);
@@ -784,6 +848,55 @@ export function KanbanBoard() {
               <div className="text-lg font-semibold text-green-400">{tasks.done.length}</div>
               <div className="text-xs" style={{ color: 'var(--text-muted)' }}>Done</div>
             </div>
+            {queuedTasks.size > 0 && (
+              <div className="text-center">
+                <div className="text-lg font-semibold text-orange-400">{queuedTasks.size}</div>
+                <div className="text-xs" style={{ color: 'var(--text-muted)' }}>Queued</div>
+              </div>
+            )}
+          </div>
+          
+          {/* Tab Switcher */}
+          <div 
+            className="flex items-center gap-1 p-1 rounded-lg ml-4"
+            style={{ background: 'var(--bg-tertiary)', border: '1px solid var(--border-subtle)' }}
+          >
+            <button
+              onClick={() => setActiveTab('board')}
+              className="inline-flex items-center gap-2 px-3 py-1.5 text-sm font-medium rounded-md transition-all"
+              style={{
+                background: activeTab === 'board' ? 'var(--bg-elevated)' : 'transparent',
+                color: activeTab === 'board' ? 'var(--text-primary)' : 'var(--text-muted)',
+                boxShadow: activeTab === 'board' ? '0 1px 3px rgba(0,0,0,0.2)' : 'none',
+              }}
+            >
+              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 17V7m0 10a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2h2a2 2 0 012 2m0 10a2 2 0 002 2h2a2 2 0 002-2M9 7a2 2 0 012-2h2a2 2 0 012 2m0 10V7m0 10a2 2 0 002 2h2a2 2 0 002-2V7a2 2 0 00-2-2h-2a2 2 0 00-2 2" />
+              </svg>
+              Board
+            </button>
+            <button
+              onClick={() => setActiveTab('prs')}
+              className="inline-flex items-center gap-2 px-3 py-1.5 text-sm font-medium rounded-md transition-all"
+              style={{
+                background: activeTab === 'prs' ? 'var(--bg-elevated)' : 'transparent',
+                color: activeTab === 'prs' ? 'var(--text-primary)' : 'var(--text-muted)',
+                boxShadow: activeTab === 'prs' ? '0 1px 3px rgba(0,0,0,0.2)' : 'none',
+              }}
+            >
+              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
+              </svg>
+              PR Manager
+              {prData.filter(p => p.rebase_status.needs_rebase).length > 0 && (
+                <span 
+                  className="ml-1 px-1.5 py-0.5 text-xs font-semibold rounded-full"
+                  style={{ background: 'rgba(251, 191, 36, 0.3)', color: '#fbbf24' }}
+                >
+                  {prData.filter(p => p.rebase_status.needs_rebase).length}
+                </span>
+              )}
+            </button>
           </div>
         </div>
 
@@ -874,27 +987,29 @@ export function KanbanBoard() {
             {clearing ? 'Clearing...' : 'Clear'}
           </button>
           
-          {/* Selection mode toggle */}
-          <button
-            onClick={() => {
-              if (selectionMode) {
-                clearSelection();
-              } else {
-                setSelectionMode(true);
-              }
-            }}
-            className="inline-flex items-center gap-2 px-3 py-2 text-sm font-medium rounded-lg transition-all"
-            style={{
-              background: selectionMode ? 'rgba(139, 92, 246, 0.2)' : 'var(--bg-tertiary)',
-              color: selectionMode ? '#a78bfa' : 'var(--text-secondary)',
-              border: selectionMode ? '1px solid rgba(139, 92, 246, 0.3)' : '1px solid var(--border-default)',
-            }}
-          >
-            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
-            </svg>
-            {selectionMode ? `${selectedTaskIds.size} selected` : 'Select'}
-          </button>
+          {/* Selection mode toggle - only show on board tab */}
+          {activeTab === 'board' && (
+            <button
+              onClick={() => {
+                if (selectionMode) {
+                  clearSelection();
+                } else {
+                  setSelectionMode(true);
+                }
+              }}
+              className="inline-flex items-center gap-2 px-3 py-2 text-sm font-medium rounded-lg transition-all"
+              style={{
+                background: selectionMode ? 'rgba(139, 92, 246, 0.2)' : 'var(--bg-tertiary)',
+                color: selectionMode ? '#a78bfa' : 'var(--text-secondary)',
+                border: selectionMode ? '1px solid rgba(139, 92, 246, 0.3)' : '1px solid var(--border-default)',
+              }}
+            >
+              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
+              </svg>
+              {selectionMode ? `${selectedTaskIds.size} selected` : 'Select'}
+            </button>
+          )}
           
           {/* Settings button */}
           <button
@@ -931,43 +1046,51 @@ export function KanbanBoard() {
         </div>
       )}
       
-      {/* Search and filter bar */}
-      <SearchFilterBar tasks={allTasks} />
+      {/* Tab Content */}
+      {activeTab === 'board' ? (
+        <>
+          {/* Search and filter bar */}
+          <SearchFilterBar tasks={allTasks} />
 
-      {/* Board */}
-      <div className="flex-1 overflow-x-auto p-6">
-        <DragDropContext onDragEnd={handleDragEnd}>
-          <div className="flex gap-5 h-full min-w-max">
-            {COLUMNS.map((column) => (
-              <KanbanColumn
-                key={column.id}
-                id={column.id}
-                title={column.title}
-                color={column.color}
-                tasks={tasks[column.id] || []}
-                builds={builds}
-                prMetadata={prMetadata}
-                metadataLoading={metadataLoading}
-                quickReplies={quickReplies}
-                onAccept={handleAccept}
-                onReject={handleReject}
-                onApprove={handleApprove}
-                onSendBack={handleSendBack}
-                onMoveToComments={handleMoveToComments}
-                onMoveToTodo={handleMoveToTodo}
-                onViewDetails={setSelectedTask}
-                onRetry={handleRetry}
-                onQuickReply={handleQuickReply}
-                onIgnore={handleIgnore}
-                selectionMode={selectionMode}
-                selectedTaskIds={selectedTaskIds}
-                onToggleSelection={toggleTaskSelection}
-                focusedTaskId={focusedTaskId}
-              />
-            ))}
+          {/* Board */}
+          <div className="flex-1 overflow-x-auto p-6">
+            <DragDropContext onDragEnd={handleDragEnd}>
+              <div className="flex gap-5 h-full min-w-max">
+                {COLUMNS.map((column) => (
+                  <KanbanColumn
+                    key={column.id}
+                    id={column.id}
+                    title={column.title}
+                    color={column.color}
+                    tasks={tasks[column.id] || []}
+                    builds={builds}
+                    prMetadata={prMetadata}
+                    metadataLoading={metadataLoading}
+                    quickReplies={quickReplies}
+                    onAccept={handleAccept}
+                    onReject={handleReject}
+                    onApprove={handleApprove}
+                    onSendBack={handleSendBack}
+                    onMoveToComments={handleMoveToComments}
+                    onMoveToTodo={handleMoveToTodo}
+                    onViewDetails={setSelectedTask}
+                    onRetry={handleRetry}
+                    onQuickReply={handleQuickReply}
+                    onIgnore={handleIgnore}
+                    selectionMode={selectionMode}
+                    selectedTaskIds={selectedTaskIds}
+                    onToggleSelection={toggleTaskSelection}
+                    focusedTaskId={focusedTaskId}
+                  />
+                ))}
+              </div>
+            </DragDropContext>
           </div>
-        </DragDropContext>
-      </div>
+        </>
+      ) : (
+        /* PR Manager tab */
+        <PRRebasePage embedded onNavigateBack={() => setActiveTab('board')} />
+      )}
 
       {/* Task detail modal */}
       <TaskDetailModal
