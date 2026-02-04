@@ -33,8 +33,9 @@ import {
   retryTask,
   fetchQuickReplies,
   applyQuickReply,
+  ignoreTask,
 } from '../api';
-import type { Task, TasksByColumn, Column, ColumnKey, BuildsByPR, PRMetadataByPR, QuickReply } from '../types';
+import type { Task, TasksByColumn, Column, ColumnKey, BuildsByPR, PRMetadataByPR, QuickReply, AgentLogEntry, AgentLogsByTask } from '../types';
 
 // Patterns to identify automated bot/CI comments
 const BOT_AUTHOR_PATTERNS = [
@@ -165,6 +166,7 @@ export function KanbanBoard() {
   const [acceptModalTask, setAcceptModalTask] = useState<Task | null>(null);
   const [conflictWarningTask, setConflictWarningTask] = useState<Task | null>(null);
   const [showGame, setShowGame] = useState(false);
+  const [agentLogs, setAgentLogs] = useState<AgentLogsByTask>({});
   
   // Get context for selection mode, settings, and filters
   const {
@@ -276,8 +278,29 @@ export function KanbanBoard() {
         
         // Show error notification
         if (settings.notifications_enabled && isNotificationGranted()) {
-          const errorData = data as { id?: string; error?: string };
-          notifyTaskError(errorData.id || 'Unknown task');
+          const errorData = data.data as { id?: string; error?: string };
+          notifyTaskError(errorData?.id || 'Unknown task');
+        }
+      } else if (data.type === 'task_log') {
+        // Handle streaming agent logs for real-time monitoring
+        const logData = data.data as { id?: string; line?: string; stream_type?: 'stdout' | 'stderr' };
+        if (logData?.id && logData?.line) {
+          const newLog: AgentLogEntry = {
+            line: logData.line,
+            stream_type: logData.stream_type || 'stdout',
+            timestamp: Date.now(),
+          };
+          setAgentLogs((prev) => ({
+            ...prev,
+            [logData.id!]: [...(prev[logData.id!] || []), newLog],
+          }));
+        }
+      } else if (data.type === 'task_progress') {
+        // When a task completes, we can optionally clear logs
+        const progressData = data.data as { id?: string; stage?: string };
+        if (progressData?.stage === 'completed') {
+          // Keep logs for a bit so user can review, then clear
+          // (Logs will be cleared when task moves to different status)
         }
       }
     });
@@ -398,6 +421,20 @@ export function KanbanBoard() {
       const filteredData = applyFilters(unresolvedData, botFilterMode);
       setTasks(filteredData);
       setError(null);
+      
+      // Update selectedTask with fresh data if modal is open
+      setSelectedTask((currentSelected) => {
+        if (!currentSelected) return null;
+        // Find the updated task in any column
+        for (const column of Object.values(unresolvedData)) {
+          const updatedTask = column.find((t: Task) => t.id === currentSelected.id);
+          if (updatedTask) {
+            return updatedTask;
+          }
+        }
+        // Task no longer exists (archived/deleted), close modal
+        return null;
+      });
     } catch (e) {
       setError('Failed to load tasks. Is the backend running?');
     } finally {
@@ -551,6 +588,15 @@ export function KanbanBoard() {
       loadTasks();
     } catch (e) {
       setError('Failed to retry task');
+    }
+  }, []);
+
+  const handleIgnore = useCallback(async (taskId: string) => {
+    try {
+      await ignoreTask(taskId);
+      loadTasks();
+    } catch (e) {
+      setError('Failed to ignore task');
     }
   }, []);
 
@@ -912,6 +958,7 @@ export function KanbanBoard() {
                 onViewDetails={setSelectedTask}
                 onRetry={handleRetry}
                 onQuickReply={handleQuickReply}
+                onIgnore={handleIgnore}
                 selectionMode={selectionMode}
                 selectedTaskIds={selectedTaskIds}
                 onToggleSelection={toggleTaskSelection}
@@ -931,6 +978,12 @@ export function KanbanBoard() {
         onApprove={handleApprove}
         onSendBack={handleSendBack}
         onTaskUpdated={loadTasks}
+        agentLogs={selectedTask ? agentLogs[selectedTask.id] || [] : []}
+        onClearLogs={(taskId) => setAgentLogs((prev) => {
+          const newLogs = { ...prev };
+          delete newLogs[taskId];
+          return newLogs;
+        })}
       />
 
       {/* Page-level syncing overlay */}

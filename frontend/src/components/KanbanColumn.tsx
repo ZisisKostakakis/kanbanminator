@@ -22,6 +22,7 @@ interface KanbanColumnProps {
   onViewDetails: (task: Task) => void;
   onRetry: (taskId: string) => void;
   onQuickReply?: (taskId: string, replyId: string) => void;
+  onIgnore?: (taskId: string) => void;
   selectionMode: boolean;
   selectedTaskIds: Set<string>;
   onToggleSelection: (taskId: string) => void;
@@ -84,6 +85,7 @@ export function KanbanColumn({
   onViewDetails,
   onRetry,
   onQuickReply,
+  onIgnore,
   selectionMode,
   selectedTaskIds,
   onToggleSelection,
@@ -94,31 +96,57 @@ export function KanbanColumn({
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
 
   // Group tasks by the selected field
-  const groupedTasks = useMemo(() => {
+  interface GroupInfo {
+    key: string;
+    displayName: string;
+    prTitle?: string | null;
+    prId?: number;
+    repoSlug?: string;
+    tasks: Task[];
+  }
+  
+  const groupedTasks = useMemo((): GroupInfo[] | null => {
     if (groupBy === 'none') {
       return null;
     }
 
-    const groups = new Map<string, Task[]>();
+    const groups = new Map<string, GroupInfo>();
     
     for (const task of tasks) {
       let key: string;
+      let displayName: string;
+      
       if (groupBy === 'repo_slug') {
         key = task.repo_slug;
+        displayName = task.repo_slug;
       } else if (groupBy === 'pr_id') {
-        key = `${task.repo_slug}#${task.pr_id}`;
+        key = `${task.repo_slug}_${task.pr_id}`;
+        displayName = `${task.repo_slug} #${task.pr_id}`;
       } else {
         key = 'Other';
+        displayName = 'Other';
       }
       
       if (!groups.has(key)) {
-        groups.set(key, []);
+        groups.set(key, {
+          key,
+          displayName,
+          prTitle: task.pr_title,
+          prId: task.pr_id,
+          repoSlug: task.repo_slug,
+          tasks: [],
+        });
       }
-      groups.get(key)!.push(task);
+      groups.get(key)!.tasks.push(task);
     }
     
-    // Sort groups by name
-    return Array.from(groups.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+    // Sort groups by most recent task (newest first)
+    return Array.from(groups.values()).sort((a, b) => {
+      const aDate = a.tasks[0]?.created_at || '';
+      const bDate = b.tasks[0]?.created_at || '';
+      // Sort descending (newest first)
+      return bDate.localeCompare(aDate);
+    });
   }, [tasks, groupBy]);
 
   const toggleGroup = (groupKey: string) => {
@@ -132,6 +160,19 @@ export function KanbanColumn({
       return next;
     });
   };
+
+  const collapseAll = () => {
+    if (groupedTasks) {
+      setCollapsedGroups(new Set(groupedTasks.map(g => g.key)));
+    }
+  };
+
+  const expandAll = () => {
+    setCollapsedGroups(new Set());
+  };
+
+  const allCollapsed = groupedTasks ? groupedTasks.every(g => collapsedGroups.has(g.key)) : false;
+  const allExpanded = collapsedGroups.size === 0;
 
   // Track overall index for drag-and-drop
   let globalIndex = 0;
@@ -154,8 +195,41 @@ export function KanbanColumn({
           style={{ boxShadow: colors.dotShadow }}
         />
         <h3 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>{title}</h3>
+        
+        {/* Collapse/Expand buttons - only show when grouped and has tasks */}
+        {groupedTasks && groupedTasks.length > 0 && (
+          <div className="flex items-center gap-1 ml-auto">
+            <button
+              onClick={expandAll}
+              disabled={allExpanded}
+              className="p-1 rounded transition-colors disabled:opacity-30"
+              style={{ 
+                color: allExpanded ? 'var(--text-muted)' : 'var(--text-secondary)',
+              }}
+              title="Expand all groups"
+            >
+              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" />
+              </svg>
+            </button>
+            <button
+              onClick={collapseAll}
+              disabled={allCollapsed}
+              className="p-1 rounded transition-colors disabled:opacity-30"
+              style={{ 
+                color: allCollapsed ? 'var(--text-muted)' : 'var(--text-secondary)',
+              }}
+              title="Collapse all groups"
+            >
+              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 9V4.5M9 9H4.5M9 9L3.75 3.75M9 15v4.5M9 15H4.5M9 15l-5.25 5.25M15 9h4.5M15 9V4.5M15 9l5.25-5.25M15 15h4.5M15 15v4.5m0-4.5l5.25 5.25" />
+              </svg>
+            </button>
+          </div>
+        )}
+        
         <span 
-          className="ml-auto text-xs font-semibold px-2.5 py-1 rounded-full"
+          className={`text-xs font-semibold px-2.5 py-1 rounded-full ${groupedTasks && groupedTasks.length > 0 ? '' : 'ml-auto'}`}
           style={{ 
             background: colors.accent,
             color: colors.textColor,
@@ -191,46 +265,78 @@ export function KanbanColumn({
             ) : groupedTasks ? (
               // Grouped view
               <div className="space-y-4">
-                {groupedTasks.map(([groupKey, groupTasks]) => {
-                  const isCollapsed = collapsedGroups.has(groupKey);
+                {groupedTasks.map((group) => {
+                  const isCollapsed = collapsedGroups.has(group.key);
+                  const firstTask = group.tasks[0];
+                  const prUrl = group.prId && group.repoSlug && firstTask
+                    ? `https://bitbucket.org/${firstTask.workspace}/${group.repoSlug}/pull-requests/${group.prId}`
+                    : null;
+                  
                   return (
-                    <div key={groupKey} className="space-y-2">
+                    <div key={group.key} className="space-y-2">
                       {/* Group header */}
-                      <button
-                        onClick={() => toggleGroup(groupKey)}
-                        className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-left transition-colors"
+                      <div
+                        className="w-full rounded-lg overflow-hidden"
                         style={{ 
                           background: 'var(--bg-elevated)',
                           border: '1px solid var(--border-subtle)',
                         }}
                       >
-                        <svg 
-                          className={`w-3 h-3 transition-transform ${isCollapsed ? '' : 'rotate-90'}`}
-                          style={{ color: 'var(--text-muted)' }}
-                          fill="none" 
-                          viewBox="0 0 24 24" 
-                          stroke="currentColor"
+                        <button
+                          onClick={() => toggleGroup(group.key)}
+                          className="w-full flex items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-white/5"
                         >
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-                        </svg>
-                        <span className="text-xs font-medium flex-1" style={{ color: 'var(--text-primary)' }}>
-                          {groupKey}
-                        </span>
-                        <span 
-                          className="text-xs px-2 py-0.5 rounded-full"
-                          style={{ 
-                            background: colors.accent,
-                            color: colors.textColor,
-                          }}
-                        >
-                          {groupTasks.length}
-                        </span>
-                      </button>
+                          <svg 
+                            className={`w-3 h-3 flex-shrink-0 transition-transform ${isCollapsed ? '' : 'rotate-90'}`}
+                            style={{ color: 'var(--text-muted)' }}
+                            fill="none" 
+                            viewBox="0 0 24 24" 
+                            stroke="currentColor"
+                          >
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                          </svg>
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-medium" style={{ color: colors.textColor }}>
+                                {group.displayName}
+                              </span>
+                              {prUrl && (
+                                <a
+                                  href={prUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="text-xs opacity-60 hover:opacity-100 hover:text-blue-400"
+                                  title="Open PR in Bitbucket"
+                                >
+                                  <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+                                  </svg>
+                                </a>
+                              )}
+                            </div>
+                            {group.prTitle && (
+                              <p className="text-xs truncate mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                                {group.prTitle}
+                              </p>
+                            )}
+                          </div>
+                          <span 
+                            className="text-xs px-2 py-0.5 rounded-full flex-shrink-0"
+                            style={{ 
+                              background: colors.accent,
+                              color: colors.textColor,
+                            }}
+                          >
+                            {group.tasks.length} {group.tasks.length === 1 ? 'comment' : 'comments'}
+                          </span>
+                        </button>
+                      </div>
                       
                       {/* Group tasks */}
                       {!isCollapsed && (
                         <div className="space-y-3 ml-3">
-                          {groupTasks.map((task) => {
+                          {group.tasks.map((task) => {
                             const prKey = `${task.repo_slug}_${task.pr_id}`;
                             const taskIndex = globalIndex++;
                             return (
@@ -251,6 +357,7 @@ export function KanbanColumn({
                                 onViewDetails={onViewDetails}
                                 onRetry={onRetry}
                                 onQuickReply={onQuickReply}
+                                onIgnore={onIgnore}
                                 selectionMode={selectionMode}
                                 isSelected={selectedTaskIds.has(task.id)}
                                 onToggleSelection={onToggleSelection}
@@ -287,6 +394,7 @@ export function KanbanColumn({
                       onViewDetails={onViewDetails}
                       onRetry={onRetry}
                       onQuickReply={onQuickReply}
+                      onIgnore={onIgnore}
                       selectionMode={selectionMode}
                       isSelected={selectedTaskIds.has(task.id)}
                       onToggleSelection={onToggleSelection}

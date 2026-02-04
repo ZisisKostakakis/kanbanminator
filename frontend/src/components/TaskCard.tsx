@@ -4,6 +4,29 @@ import { useSwipeable } from 'react-swipeable';
 import type { Task, Build, BuildState, PRMetadata, QuickReply } from '../types';
 import { getBitbucketPrUrl, getBitbucketCommentUrl } from '../types';
 
+// Format date as relative time (e.g., "2h ago", "3d ago")
+function formatRelativeTime(dateString: string | null): string {
+  if (!dateString) return '';
+  
+  const date = new Date(dateString);
+  const now = new Date();
+  const diffMs = now.getTime() - date.getTime();
+  const diffSecs = Math.floor(diffMs / 1000);
+  const diffMins = Math.floor(diffSecs / 60);
+  const diffHours = Math.floor(diffMins / 60);
+  const diffDays = Math.floor(diffHours / 24);
+  const diffWeeks = Math.floor(diffDays / 7);
+  
+  if (diffSecs < 60) return 'just now';
+  if (diffMins < 60) return `${diffMins}m ago`;
+  if (diffHours < 24) return `${diffHours}h ago`;
+  if (diffDays < 7) return `${diffDays}d ago`;
+  if (diffWeeks < 4) return `${diffWeeks}w ago`;
+  
+  // For older dates, show the actual date
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
 // Extract a clean preview from conversation content
 function getConversationPreview(content: string | null): { author: string; preview: string; replyCount: number } {
   if (!content) {
@@ -67,6 +90,7 @@ interface TaskCardProps {
   onViewDetails: (task: Task) => void;
   onRetry: (taskId: string) => void;
   onQuickReply?: (taskId: string, replyId: string) => void;
+  onIgnore?: (taskId: string) => void;
   selectionMode: boolean;
   isSelected: boolean;
   onToggleSelection: (taskId: string) => void;
@@ -96,6 +120,7 @@ export function TaskCard({
   onViewDetails,
   onRetry,
   onQuickReply,
+  onIgnore,
   selectionMode,
   isSelected,
   onToggleSelection,
@@ -313,6 +338,22 @@ export function TaskCard({
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
                 </svg>
               </a>
+              {/* Ignore button - only show for todo and comments status */}
+              {onIgnore && (task.status === 'todo' || task.status === 'comments') && (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onIgnore(task.id);
+                  }}
+                  className="text-xs opacity-40 hover:opacity-100 transition-opacity"
+                  style={{ color: 'var(--text-muted)' }}
+                  title="Ignore (hide from board)"
+                >
+                  <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
+                  </svg>
+                </button>
+              )}
             </div>
           </div>
 
@@ -397,27 +438,40 @@ export function TaskCard({
 
           {/* Comment preview */}
           <div className="mb-3">
-            {conversationPreview.author && (
-              <div className="flex items-center gap-1.5 mb-1">
+            {/* Author and date row */}
+            <div className="flex items-center gap-1.5 mb-1 flex-wrap">
+              {/* Use task.comment_author as primary source, fall back to parsed author */}
+              {(task.comment_author || conversationPreview.author) && (
                 <span 
                   className="text-xs font-medium"
                   style={{ color: 'var(--text-primary)' }}
                 >
-                  {conversationPreview.author}
+                  {task.comment_author || conversationPreview.author}
                 </span>
-                {conversationPreview.replyCount > 0 && (
-                  <span 
-                    className="text-xs px-1.5 py-0.5 rounded"
-                    style={{ 
-                      background: 'rgba(59, 130, 246, 0.1)',
-                      color: '#60a5fa'
-                    }}
-                  >
-                    +{conversationPreview.replyCount} {conversationPreview.replyCount === 1 ? 'reply' : 'replies'}
-                  </span>
-                )}
-              </div>
-            )}
+              )}
+              {/* Date */}
+              {task.created_at && (
+                <span 
+                  className="text-xs flex items-center gap-1"
+                  style={{ color: 'var(--text-muted)' }}
+                  title={new Date(task.created_at).toLocaleString()}
+                >
+                  <span style={{ color: 'var(--text-muted)', opacity: 0.5 }}>·</span>
+                  {formatRelativeTime(task.created_at)}
+                </span>
+              )}
+              {conversationPreview.replyCount > 0 && (
+                <span 
+                  className="text-xs px-1.5 py-0.5 rounded"
+                  style={{ 
+                    background: 'rgba(59, 130, 246, 0.1)',
+                    color: '#60a5fa'
+                  }}
+                >
+                  +{conversationPreview.replyCount} {conversationPreview.replyCount === 1 ? 'reply' : 'replies'}
+                </span>
+              )}
+            </div>
             <p className="text-sm line-clamp-2" style={{ color: 'var(--text-secondary)' }}>
               {conversationPreview.preview}
             </p>
@@ -636,13 +690,39 @@ export function TaskCard({
 
             {task.status === 'in_progress' && (
               <div 
-                className="flex-1 text-center text-xs py-2 rounded-lg animate-pulse"
+                className="flex-1 rounded-lg overflow-hidden cursor-pointer"
                 style={{ 
                   background: 'rgba(245, 158, 11, 0.1)',
-                  color: '#fbbf24'
+                  border: '1px solid rgba(245, 158, 11, 0.2)',
                 }}
+                onClick={() => onViewDetails(task)}
               >
-                Processing...
+                {/* Progress bar */}
+                {task.proposed_changes?.progress !== undefined && (
+                  <div 
+                    className="h-0.5 transition-all duration-500"
+                    style={{ 
+                      width: `${task.proposed_changes.progress}%`,
+                      background: 'linear-gradient(90deg, #fbbf24 0%, #f59e0b 100%)',
+                    }}
+                  />
+                )}
+                <div className="flex items-center justify-center gap-2 text-xs py-2 px-3">
+                  <svg className="w-3 h-3 animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor" style={{ color: '#fbbf24' }}>
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                  </svg>
+                  <span style={{ color: '#fbbf24' }}>
+                    {task.proposed_changes?.stage === 'switching_branch' && 'Preparing...'}
+                    {task.proposed_changes?.stage === 'analyzing_context' && 'Analyzing...'}
+                    {task.proposed_changes?.stage === 'generating_fix' && 'Generating fix...'}
+                    {task.proposed_changes?.stage === 'applying_changes' && 'Applying...'}
+                    {!task.proposed_changes?.stage && 'Processing...'}
+                  </span>
+                  <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" style={{ color: 'var(--text-muted)' }}>
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                  </svg>
+                </div>
               </div>
             )}
 

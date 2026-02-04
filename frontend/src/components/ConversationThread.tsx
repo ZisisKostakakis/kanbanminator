@@ -12,6 +12,7 @@ interface ConversationThread {
 
 interface ConversationThreadProps {
   content: string;
+  fallbackAuthor?: string | null;  // Used when parsing fails
 }
 
 // Parse the raw conversation content into structured threads
@@ -231,11 +232,28 @@ function formatInlineText(text: string): (string | JSX.Element)[] {
   return result;
 }
 
-export function ConversationThread({ content }: ConversationThreadProps) {
+export function ConversationThread({ content, fallbackAuthor }: ConversationThreadProps) {
   const threads = useMemo(() => parseConversation(content), [content]);
   
-  // If parsing didn't work well, fall back to raw display
-  if (threads.length === 0 || (threads.length === 1 && threads[0].messages.length === 1 && threads[0].messages[0].author === 'Unknown')) {
+  // Replace "Unknown" authors with fallbackAuthor if provided
+  const processedThreads = useMemo(() => {
+    if (!fallbackAuthor) return threads;
+    return threads.map(thread => ({
+      ...thread,
+      messages: thread.messages.map((msg, idx) => ({
+        ...msg,
+        // Only use fallback for the first message if author is Unknown
+        author: (msg.author === 'Unknown' && idx === 0) ? fallbackAuthor : msg.author
+      }))
+    }));
+  }, [threads, fallbackAuthor]);
+  
+  // If parsing didn't work well and no fallback author, fall back to raw display
+  const hasUnknownAuthor = processedThreads.length === 1 && 
+    processedThreads[0].messages.length === 1 && 
+    processedThreads[0].messages[0].author === 'Unknown';
+  
+  if (processedThreads.length === 0 || hasUnknownAuthor) {
     return (
       <p className="text-sm leading-relaxed whitespace-pre-wrap" style={{ color: 'var(--text-primary)' }}>
         {content}
@@ -245,7 +263,7 @@ export function ConversationThread({ content }: ConversationThreadProps) {
   
   return (
     <div className="space-y-4">
-      {threads.map((thread, threadIndex) => (
+      {processedThreads.map((thread, threadIndex) => (
         <div 
           key={threadIndex}
           className="rounded-lg overflow-hidden"

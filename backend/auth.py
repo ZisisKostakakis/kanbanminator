@@ -28,8 +28,12 @@ GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
 GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "")
 GOOGLE_REDIRECT_URI = os.getenv("GOOGLE_REDIRECT_URI", "http://localhost:8000/api/auth/callback")
 
+# Email domain restriction - restrict login to a specific domain (e.g., "example-workspace.com")
+# If empty, falls back to ALLOWED_EMAILS list
+ALLOWED_DOMAIN = os.getenv("ALLOWED_DOMAIN", "")
+
 # Email allowlist - comma-separated list of allowed email addresses
-# If empty, all Google accounts are allowed
+# Used if ALLOWED_DOMAIN is not set
 ALLOWED_EMAILS_RAW = os.getenv("ALLOWED_EMAILS", "")
 ALLOWED_EMAILS: set[str] = set(
     email.strip().lower() 
@@ -39,10 +43,27 @@ ALLOWED_EMAILS: set[str] = set(
 
 
 def is_email_allowed(email: str) -> bool:
-    """Check if an email is in the allowlist. If allowlist is empty, allow all."""
-    if not ALLOWED_EMAILS:
-        return True  # No allowlist configured, allow all
-    return email.lower() in ALLOWED_EMAILS
+    """
+    Check if an email is allowed to access the application.
+    
+    Priority:
+    1. If ALLOWED_DOMAIN is set, check if email ends with @domain
+    2. Otherwise, if ALLOWED_EMAILS is set, check if email is in the list
+    3. If neither is set, allow all emails
+    """
+    email_lower = email.lower().strip()
+    
+    # Check domain restriction first
+    if ALLOWED_DOMAIN:
+        domain = ALLOWED_DOMAIN.lower().strip()
+        return email_lower.endswith(f"@{domain}")
+    
+    # Fall back to email allowlist
+    if ALLOWED_EMAILS:
+        return email_lower in ALLOWED_EMAILS
+    
+    # No restrictions configured, allow all
+    return True
 
 # Security
 security = HTTPBearer(auto_error=False)

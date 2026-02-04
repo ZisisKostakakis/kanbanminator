@@ -76,6 +76,35 @@ export async function logout(): Promise<void> {
   setAuthToken(null);
 }
 
+// ============== BITBUCKET OAUTH API ==============
+
+export interface BitbucketStatus {
+  connected: boolean;
+  username: string | null;
+  account_id: string | null;
+  oauth_configured: boolean;
+}
+
+export async function fetchBitbucketStatus(): Promise<BitbucketStatus> {
+  const response = await authFetch(`${API_BASE}/api/bitbucket/status`);
+  if (!response.ok) throw new Error('Failed to fetch Bitbucket status');
+  return response.json();
+}
+
+export async function getBitbucketConnectUrl(): Promise<string> {
+  const response = await authFetch(`${API_BASE}/api/bitbucket/connect`);
+  if (!response.ok) throw new Error('Failed to get Bitbucket connect URL');
+  const data = await response.json();
+  return data.authorization_url;
+}
+
+export async function disconnectBitbucket(): Promise<void> {
+  const response = await authFetch(`${API_BASE}/api/bitbucket/disconnect`, {
+    method: 'POST',
+  });
+  if (!response.ok) throw new Error('Failed to disconnect Bitbucket');
+}
+
 // ============== QUICK REPLIES API ==============
 
 export async function fetchQuickReplies(): Promise<QuickReply[]> {
@@ -116,6 +145,14 @@ export async function applyQuickReply(taskId: string, replyId: string): Promise<
   if (!response.ok) throw new Error('Failed to apply quick reply');
 }
 
+export async function postCustomReply(taskId: string, message: string): Promise<void> {
+  const response = await authFetch(`${API_BASE}/api/tasks/${taskId}/custom-reply`, {
+    method: 'POST',
+    body: JSON.stringify({ message }),
+  });
+  if (!response.ok) throw new Error('Failed to post custom reply');
+}
+
 // ============== UNDO API ==============
 
 export async function undoTask(taskId: string) {
@@ -128,9 +165,34 @@ export async function undoTask(taskId: string) {
 
 // ============== TASKS API ==============
 
-export async function fetchTasks() {
-  const response = await authFetch(`${API_BASE}/api/tasks`);
+export async function fetchTasks(includeIgnored: boolean = false) {
+  const url = includeIgnored 
+    ? `${API_BASE}/api/tasks?include_ignored=true`
+    : `${API_BASE}/api/tasks`;
+  const response = await authFetch(url);
   if (!response.ok) throw new Error('Failed to fetch tasks');
+  return response.json();
+}
+
+export async function ignoreTask(taskId: string) {
+  const response = await authFetch(`${API_BASE}/api/tasks/${taskId}/ignore`, {
+    method: 'POST',
+  });
+  if (!response.ok) throw new Error('Failed to ignore task');
+  return response.json();
+}
+
+export async function unignoreTask(taskId: string) {
+  const response = await authFetch(`${API_BASE}/api/tasks/${taskId}/unignore`, {
+    method: 'POST',
+  });
+  if (!response.ok) throw new Error('Failed to unignore task');
+  return response.json();
+}
+
+export async function fetchIgnoredCount(): Promise<{ count: number }> {
+  const response = await authFetch(`${API_BASE}/api/tasks/ignored/count`);
+  if (!response.ok) throw new Error('Failed to fetch ignored count');
   return response.json();
 }
 
@@ -275,7 +337,7 @@ export async function updateSyncConfig(config: { sync_enabled?: boolean; sync_in
 
 export async function bulkAction(
   taskIds: string[],
-  action: 'accept' | 'reject' | 'move_to_comments' | 'move_to_todo' | 'archive',
+  action: 'accept' | 'reject' | 'move_to_comments' | 'move_to_todo' | 'archive' | 'ignore' | 'unignore',
   options?: { custom_instructions?: string; reason?: string }
 ) {
   const response = await authFetch(`${API_BASE}/api/tasks/bulk`, {

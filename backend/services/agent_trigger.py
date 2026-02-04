@@ -3,24 +3,34 @@ Cursor Agent Trigger Service
 
 Triggers Cursor Agent with Opus 4.5 to process PR comments.
 The agent uses the existing Bitbucket MCP tools for context and operations.
+
+Supports two modes:
+1. Per-user workspaces: Pass user and db to constructor (for multi-tenant deployment)
+2. Legacy local repos: No arguments (uses REPOS_BASE_PATH environment variable)
 """
 
 import os
+import pty
+import select
 import json
 import asyncio
 import subprocess
 import logging
-from typing import Optional, Callable
+from typing import Optional, Callable, TYPE_CHECKING
 from pathlib import Path
 
 from services.bitbucket_sync import BitbucketSyncService
 
+if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
+    from models import User
+
 logger = logging.getLogger(__name__)
 
-# Base path for local repository clones
+# Base path for local repository clones (legacy mode)
 REPOS_BASE_PATH = Path(os.getenv("REPOS_BASE_PATH", os.path.expanduser("~/Documents/example-workspace")))
 
-# Repository slug to local path mapping
+# Repository slug to local path mapping (legacy mode)
 REPO_PATHS = {
     "service-a": REPOS_BASE_PATH / "service-a",
     "service-b": REPOS_BASE_PATH / "service-b",
@@ -36,18 +46,101 @@ class AgentTrigger:
     Triggers Cursor Agent to process PR comment tasks.
     
     The agent workflow:
-    1. Switch to the correct branch in the local repo
+    1. Create a clean clone workspace for the task (avoids uncommitted changes)
     2. Use Bitbucket MCP tools to get context
     3. Make code changes or draft rejection
     4. Return results for human review
+    
+    Supports two modes:
+    - Per-user workspaces: Pass user and db to constructor
+    - Legacy mode: No arguments (uses global REPOS_BASE_PATH)
     """
     
-    def __init__(self):
+    def __init__(
+        self, 
+        user: Optional["User"] = None, 
+        db: Optional["Session"] = None,
+    ):
+        """
+        Initialize the agent trigger.
+        
+        Args:
+            user: Optional User model for per-user workspace
+            db: Optional database session for workspace operations
+        """
+        self.user = user
+        self.db = db
         self.repos_base = REPOS_BASE_PATH
+        # Track active task workspace for cleanup
+        self._current_task_workspace: Optional[dict] = None
     
     def _get_repo_path(self, repo_slug: str) -> Path:
-        """Get local path for a repository."""
-        return REPO_PATHS.get(repo_slug, self.repos_base / repo_slug)
+        """Get local path for a repository (for legacy mode or reference)."""
+        if self.user:
+            # Per-user workspace mode
+            from services.workspace_manager import get_repo_path
+            return get_repo_path(str(self.user.id), repo_slug)
+        else:
+            # Legacy mode
+            return REPO_PATHS.get(repo_slug, self.repos_base / repo_slug)
+    
+    def _get_task_workspace_path(self, repo_slug: str, task_id: str) -> Path:
+        """Get the path to a task-specific workspace."""
+        if self.user:
+            from services.workspace_manager import get_task_workspace_path
+            return get_task_workspace_path(str(self.user.id), task_id, repo_slug)
+        else:
+            # Legacy mode - use a task subfolder in repos base
+            return self.repos_base / "task_workspaces" / f"{task_id}_{repo_slug}"
+    
+    async def _ensure_repo_synced(
+        self, 
+        repo_slug: str, 
+        branch: str, 
+        task_id: Optional[str] = None
+    ) -> Path:
+        """
+        Ensure a clean workspace exists for the task.
+        
+        For per-user mode with task_id, creates a fresh clone to avoid
+        uncommitted changes and conflicts.
+        For legacy mode, just switches branches in the existing repo.
+        
+        Args:
+            repo_slug: Repository slug
+            branch: Branch to checkout
+            task_id: Optional task ID for creating isolated workspace
+            
+        Returns:
+            Path to the workspace
+        """
+        if self.user and self.db and task_id:
+            # Per-user workspace mode with task ID - create clean clone
+            from services.workspace_manager import create_task_workspace
+            
+            logger.info(f"Creating clean task workspace for task {task_id}: {repo_slug}@{branch}")
+            workspace_path = await create_task_workspace(
+                self.db, self.user, repo_slug, branch, task_id
+            )
+            
+            # Store task workspace info for later cleanup
+            self._current_task_workspace = {
+                "task_id": task_id,
+                "repo_slug": repo_slug,
+                "branch": branch,
+                "path": workspace_path,
+            }
+            
+            return workspace_path
+        elif self.user and self.db:
+            # Per-user workspace mode without task ID - use sync (fallback)
+            from services.workspace_manager import sync_repository
+            return await sync_repository(self.db, self.user, repo_slug, branch)
+        else:
+            # Legacy mode - just switch branch
+            repo_path = self._get_repo_path(repo_slug)
+            await self._switch_branch(repo_path, branch)
+            return repo_path
     
     async def _run_git_command(self, repo_path: Path, *args: str) -> tuple[bool, str]:
         """Run a git command in the repository directory."""
@@ -101,34 +194,90 @@ class AgentTrigger:
         line_number: Optional[int] = None,
         custom_instructions: Optional[str] = None,
         progress_callback: Optional[Callable] = None,
+        task_id: Optional[str] = None,
+        log_callback: Optional[Callable] = None,
     ) -> dict:
         """
         Trigger Cursor Agent CLI to fix code based on PR comment.
         
+        Uses a clean clone of the repository to avoid uncommitted changes
+        and other conflicts. Each task gets its own isolated workspace.
+        
         Args:
+            repo_slug: Repository slug
+            pr_id: Pull request ID
+            comment_id: Comment ID
+            comment_content: Content of the comment
+            file_path: Optional file path for the comment
+            line_number: Optional line number for the comment
+            custom_instructions: Optional additional instructions
             progress_callback: Optional async callback(stage: str, percent: int) for progress updates
+            task_id: Unique task identifier for creating isolated workspace
+            log_callback: Optional async callback(line: str, stream_type: str) for streaming agent logs
         
         Returns dict with proposed changes including the diff.
         """
-        repo_path = self._get_repo_path(repo_slug)
+        # Generate task_id if not provided (for backwards compatibility)
+        if not task_id:
+            task_id = f"pr{pr_id}_comment{comment_id}"
         
-        # Report progress: switching branch
+        # Report progress: creating clean workspace
         if progress_callback:
             await progress_callback("switching_branch", 10)
         
-        # Get the PR branch name from Bitbucket
+        # Get the PR branch name from Bitbucket and create clean workspace
+        workspace_error = None
         try:
-            from services.bitbucket_sync import BitbucketSyncService
-            bitbucket = BitbucketSyncService()
+            # Use per-user BitbucketSyncService if user is available
+            bitbucket = BitbucketSyncService(user=self.user, db=self.db)
             pr_details = await bitbucket.get_pr_details(repo_slug, pr_id)
             pr_branch = pr_details.get("source_branch", "")
             
             if pr_branch:
-                # Switch to the PR branch
-                await self._switch_branch(repo_path, pr_branch)
-                logger.info(f"Switched to branch {pr_branch} in {repo_path}")
+                # Create clean task workspace for isolated changes
+                repo_path = await self._ensure_repo_synced(repo_slug, pr_branch, task_id)
+                logger.info(f"Created clean workspace at {repo_path} for branch {pr_branch}")
+            else:
+                repo_path = self._get_repo_path(repo_slug)
+                logger.warning(f"No branch info found, using default repo path: {repo_path}")
         except Exception as e:
-            logger.warning(f"Could not switch branch: {e}")
+            workspace_error = str(e)
+            logger.warning(f"Could not create clean workspace: {e}")
+            repo_path = self._get_repo_path(repo_slug)
+        
+        # Validate that the workspace path exists before calling cursor-agent
+        if not repo_path.exists():
+            error_msg = f"Workspace path does not exist: {repo_path}"
+            
+            # Include the original workspace error if available
+            if workspace_error:
+                error_msg += f"\n\nWorkspace creation failed: {workspace_error}"
+            
+            if self.user:
+                error_msg += (
+                    "\n\nTo fix this:\n"
+                    "1. Go to Settings and ensure your Bitbucket account is connected\n"
+                    "2. Check that you have access to the repository\n"
+                    "3. Verify the Bitbucket OAuth permissions include repository read access"
+                )
+            else:
+                error_msg += f"\n\nPlease ensure the repository is cloned at: {repo_path}"
+            
+            logger.error(error_msg)
+            
+            if progress_callback:
+                await progress_callback("completed", 100)
+            
+            return {
+                "type": "code_fix",
+                "status": "error",
+                "stage": "completed",
+                "progress": 100,
+                "error": error_msg,
+                "repo_path": str(repo_path),
+                "file_path": file_path,
+                "message": f"Agent failed: {error_msg}",
+            }
         
         # Report progress: analyzing context
         if progress_callback:
@@ -149,12 +298,13 @@ class AgentTrigger:
         if progress_callback:
             await progress_callback("generating_fix", 30)
         
-        # Call cursor-agent to make the changes
+        # Call cursor-agent to make the changes with streaming output
         try:
             agent_output = await self._call_cursor_agent_for_fix(
                 prompt=prompt,
                 repo_path=repo_path,
                 progress_callback=progress_callback,
+                log_callback=log_callback,
             )
             
             # Get the diff of changes made
@@ -227,12 +377,22 @@ class AgentTrigger:
         prompt: str,
         repo_path: Path,
         progress_callback: Optional[Callable] = None,
+        log_callback: Optional[Callable] = None,
     ) -> str:
         """
-        Call cursor-agent CLI to make code changes.
+        Call cursor-agent CLI to make code changes with PTY-based real-time streaming.
+        
+        Uses a pseudo-terminal (PTY) to force line-buffered output from cursor-agent,
+        enabling real-time streaming of output to the UI.
         
         Uses headless mode with --print and --workspace pointed to the repo.
         The agent has full access to make edits.
+        
+        Args:
+            prompt: The prompt to send to cursor-agent
+            repo_path: Path to the repository workspace
+            progress_callback: Optional callback for progress updates
+            log_callback: Optional callback for streaming log lines
         """
         # Build the command
         cmd = [
@@ -251,35 +411,214 @@ class AgentTrigger:
         if progress_callback:
             await progress_callback("generating_fix", 50)
         
+        # Send initial status to UI
+        if log_callback:
+            await log_callback("Starting cursor-agent...", "stdout")
+            await log_callback(f"Workspace: {repo_path.name}", "stdout")
+        
+        # Create PTY master/slave pair for real-time line-buffered output
+        master_fd, slave_fd = pty.openpty()
+        
         try:
-            # Run cursor-agent asynchronously with longer timeout for code changes
-            process = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
+            if log_callback:
+                await log_callback("Agent is analyzing the code and generating fix...", "stdout")
             
-            stdout, stderr = await asyncio.wait_for(
-                process.communicate(),
-                timeout=180  # 3 minute timeout for code changes
-            )
+            # Collected output lines
+            output_lines = []
+            process_complete = asyncio.Event()
+            return_code = [None]  # Use list to allow modification in nested function
+            last_output_time = [asyncio.get_event_loop().time()]  # Track last output for heartbeat
+            heartbeat_count = [0]  # Track heartbeat count for varied messages
+            
+            def read_pty_sync():
+                """Synchronous PTY reader that runs in a thread."""
+                buffer = ""
+                while True:
+                    try:
+                        # Check if there's data to read with a short timeout
+                        ready, _, _ = select.select([master_fd], [], [], 0.1)
+                        if ready:
+                            try:
+                                data = os.read(master_fd, 4096)
+                                if not data:
+                                    break
+                                buffer += data.decode('utf-8', errors='replace')
+                                
+                                # Process complete lines
+                                while '\n' in buffer:
+                                    line, buffer = buffer.split('\n', 1)
+                                    line = line.rstrip('\r')
+                                    if line:
+                                        output_lines.append(line)
+                                        yield line
+                            except OSError:
+                                # PTY closed
+                                break
+                    except ValueError:
+                        # Invalid file descriptor (closed)
+                        break
+                
+                # Don't forget any remaining buffer content
+                if buffer.strip():
+                    output_lines.append(buffer.strip())
+                    yield buffer.strip()
+            
+            async def stream_output():
+                """Stream PTY output to log_callback asynchronously."""
+                loop = asyncio.get_event_loop()
+                
+                def blocking_read():
+                    """Blocking read that yields lines."""
+                    lines = []
+                    for line in read_pty_sync():
+                        lines.append(line)
+                    return lines
+                
+                # Run the blocking read in chunks with periodic callbacks
+                buffer = ""
+                while not process_complete.is_set():
+                    try:
+                        # Check for data with a short timeout
+                        ready, _, _ = await loop.run_in_executor(
+                            None, lambda: select.select([master_fd], [], [], 0.1)
+                        )
+                        if ready:
+                            try:
+                                data = await loop.run_in_executor(
+                                    None, lambda: os.read(master_fd, 4096)
+                                )
+                                if not data:
+                                    break
+                                buffer += data.decode('utf-8', errors='replace')
+                                
+                                # Process complete lines
+                                while '\n' in buffer:
+                                    line, buffer = buffer.split('\n', 1)
+                                    line = line.rstrip('\r')
+                                    if line:
+                                        output_lines.append(line)
+                                        last_output_time[0] = loop.time()  # Update last output time
+                                        if log_callback:
+                                            try:
+                                                await log_callback(line, "stdout")
+                                            except Exception as e:
+                                                logger.warning(f"Log callback error: {e}")
+                            except OSError:
+                                break
+                    except (ValueError, OSError):
+                        break
+                
+                # Flush remaining buffer
+                if buffer.strip():
+                    output_lines.append(buffer.strip())
+                    last_output_time[0] = loop.time()
+                    if log_callback:
+                        try:
+                            await log_callback(buffer.strip(), "stdout")
+                        except Exception as e:
+                            logger.warning(f"Log callback error: {e}")
+            
+            async def send_heartbeats():
+                """Send periodic heartbeat messages when no output activity."""
+                heartbeat_messages = [
+                    "Agent is working...",
+                    "Still processing...",
+                    "Analyzing code...",
+                    "Generating changes...",
+                    "Working on the fix...",
+                    "Agent is thinking...",
+                ]
+                
+                loop = asyncio.get_event_loop()
+                heartbeat_interval = 5.0  # Send heartbeat every 5 seconds of inactivity
+                
+                while not process_complete.is_set():
+                    await asyncio.sleep(1.0)  # Check every second
+                    
+                    if process_complete.is_set():
+                        break
+                    
+                    # Only send heartbeat if no output for a while
+                    time_since_output = loop.time() - last_output_time[0]
+                    if time_since_output >= heartbeat_interval and log_callback:
+                        msg = heartbeat_messages[heartbeat_count[0] % len(heartbeat_messages)]
+                        heartbeat_count[0] += 1
+                        try:
+                            await log_callback(f"[{msg}]", "stdout")
+                            # Reset the timer so we wait another interval
+                            last_output_time[0] = loop.time()
+                        except Exception as e:
+                            logger.warning(f"Heartbeat callback error: {e}")
+            
+            async def run_process():
+                """Run the subprocess with PTY."""
+                nonlocal return_code
+                try:
+                    # Start process with PTY slave as stdout/stderr
+                    process = await asyncio.create_subprocess_exec(
+                        *cmd,
+                        stdin=slave_fd,
+                        stdout=slave_fd,
+                        stderr=slave_fd,
+                    )
+                    
+                    # Close slave in parent - child has it now
+                    os.close(slave_fd)
+                    
+                    # Wait for process
+                    await process.wait()
+                    return_code[0] = process.returncode
+                finally:
+                    process_complete.set()
+            
+            # Run process, stream output, and heartbeats concurrently with timeout
+            try:
+                await asyncio.wait_for(
+                    asyncio.gather(
+                        run_process(),
+                        stream_output(),
+                        send_heartbeats(),
+                    ),
+                    timeout=180  # 3 minute timeout for code changes
+                )
+            except asyncio.TimeoutError:
+                if log_callback:
+                    await log_callback("ERROR: cursor-agent timed out after 180 seconds", "stderr")
+                logger.error("cursor-agent timed out after 180 seconds")
+                raise Exception("cursor-agent timed out - the fix may be too complex")
             
             if progress_callback:
                 await progress_callback("generating_fix", 80)
             
-            if process.returncode != 0:
-                error_msg = stderr.decode() if stderr else "Unknown error"
-                logger.error(f"cursor-agent failed with code {process.returncode}: {error_msg}")
-                raise Exception(f"cursor-agent failed: {error_msg}")
+            if return_code[0] is not None and return_code[0] != 0:
+                error_output = "\n".join(output_lines[-10:])  # Last 10 lines for error context
+                logger.error(f"cursor-agent failed with code {return_code[0]}: {error_output}")
+                if log_callback:
+                    await log_callback(f"ERROR: cursor-agent failed with exit code {return_code[0]}", "stderr")
+                raise Exception(f"cursor-agent failed: {error_output}")
             
-            result = stdout.decode().strip()
+            result = "\n".join(output_lines)
             logger.info(f"cursor-agent completed. Output length: {len(result)} chars")
+            
+            if log_callback:
+                await log_callback(f"Agent completed successfully ({len(result)} chars output)", "stdout")
             
             return result
             
         except asyncio.TimeoutError:
             logger.error("cursor-agent timed out after 180 seconds")
             raise Exception("cursor-agent timed out - the fix may be too complex")
+        finally:
+            # Ensure master_fd is closed
+            try:
+                os.close(master_fd)
+            except OSError:
+                pass
+            # Try to close slave_fd if it wasn't closed yet
+            try:
+                os.close(slave_fd)
+            except OSError:
+                pass
     
     def _build_fix_agent_prompt(
         self,
@@ -455,50 +794,158 @@ Write ONLY the reply text, no explanation or markdown formatting. Keep it profes
         comment_id: int,
         proposed_changes: dict,
         commit_message: Optional[str] = None,
+        task_id: Optional[str] = None,
+        cleanup_on_success: bool = True,
+        branch: Optional[str] = None,
     ) -> dict:
         """
-        Commit and push the approved changes.
+        Commit and push the approved changes from a task workspace.
         
-        Returns dict with commit hash.
+        Uses the clean task workspace created during fix_code() to commit
+        and push changes, then optionally cleans up the workspace.
+        
+        Args:
+            repo_slug: Repository slug
+            pr_id: Pull request ID
+            comment_id: Comment ID
+            proposed_changes: Dict with proposed changes info
+            commit_message: Optional commit message
+            task_id: Task ID for the workspace (if not provided, uses stored workspace)
+            cleanup_on_success: If True, cleanup the task workspace after successful push
+            branch: Optional branch name fallback (e.g., from task.pr_branch)
+            
+        Returns:
+            Dict with commit hash and status
         """
-        repo_path = self._get_repo_path(repo_slug)
+        # Generate task_id if not provided (for backwards compatibility)
+        if not task_id:
+            task_id = f"pr{pr_id}_comment{comment_id}"
         
         # Generate commit message if not provided
         if not commit_message:
             commit_message = f"Address PR #{pr_id} comment #{comment_id}"
         
-        # Stage all changes
-        success, output = await self._run_git_command(repo_path, "add", "-A")
-        if not success:
-            return {"error": f"Failed to stage changes: {output}"}
+        if self.user and self.db:
+            # Per-user workspace mode - use task workspace
+            try:
+                from services.workspace_manager import (
+                    commit_task_changes,
+                    push_task_changes,
+                    cleanup_task_workspace,
+                    get_task_workspace_path,
+                )
+                
+                user_id = str(self.user.id)
+                task_workspace_path = get_task_workspace_path(user_id, task_id, repo_slug)
+                
+                # Get current branch from the task workspace
+                resolved_branch = await self._get_current_branch(task_workspace_path)
+                if not resolved_branch:
+                    # Try to get from stored workspace info
+                    if self._current_task_workspace and self._current_task_workspace.get("branch"):
+                        resolved_branch = self._current_task_workspace["branch"]
+                    elif branch:
+                        # Use the branch parameter passed from task.pr_branch
+                        resolved_branch = branch
+                        logger.info(f"Using provided branch fallback: {resolved_branch}")
+                    else:
+                        return {"error": "Could not determine branch for push"}
+                
+                # Commit changes in task workspace
+                commit_hash = await commit_task_changes(
+                    self.db, self.user, repo_slug, task_id, commit_message
+                )
+                
+                # Push changes from task workspace
+                await push_task_changes(self.db, self.user, repo_slug, task_id, resolved_branch)
+                
+                # Cleanup the task workspace after successful push
+                if cleanup_on_success:
+                    await cleanup_task_workspace(user_id, task_id, repo_slug)
+                    logger.info(f"Cleaned up task workspace for task {task_id}")
+                
+                # Clear stored workspace info
+                self._current_task_workspace = None
+                
+                return {
+                    "success": True,
+                    "commit_hash": commit_hash,
+                    "branch": resolved_branch,
+                    "message": f"Committed and pushed: {commit_hash}",
+                }
+            except Exception as e:
+                logger.error(f"Failed to commit and push from task workspace: {e}", exc_info=True)
+                return {"error": str(e)}
+        else:
+            # Legacy mode - use direct git commands
+            repo_path = self._get_repo_path(repo_slug)
+            
+            # Stage all changes
+            success, output = await self._run_git_command(repo_path, "add", "-A")
+            if not success:
+                return {"error": f"Failed to stage changes: {output}"}
+            
+            # Commit
+            success, output = await self._run_git_command(
+                repo_path, "commit", "-m", commit_message
+            )
+            if not success:
+                return {"error": f"Failed to commit: {output}"}
+            
+            # Get commit hash
+            success, commit_hash = await self._run_git_command(
+                repo_path, "rev-parse", "--short", "HEAD"
+            )
+            commit_hash = commit_hash.strip() if success else "unknown"
+            
+            # Push
+            branch = await self._get_current_branch(repo_path)
+            success, output = await self._run_git_command(
+                repo_path, "push", "origin", branch
+            )
+            if not success:
+                return {"error": f"Failed to push: {output}", "commit_hash": commit_hash}
+            
+            return {
+                "success": True,
+                "commit_hash": commit_hash,
+                "branch": branch,
+                "message": f"Committed and pushed: {commit_hash}",
+            }
+    
+    async def cleanup_task(
+        self,
+        repo_slug: str,
+        task_id: str,
+    ) -> bool:
+        """
+        Clean up a task workspace without committing (e.g., when task is rejected).
         
-        # Commit
-        success, output = await self._run_git_command(
-            repo_path, "commit", "-m", commit_message
-        )
-        if not success:
-            return {"error": f"Failed to commit: {output}"}
-        
-        # Get commit hash
-        success, commit_hash = await self._run_git_command(
-            repo_path, "rev-parse", "--short", "HEAD"
-        )
-        commit_hash = commit_hash.strip() if success else "unknown"
-        
-        # Push
-        branch = await self._get_current_branch(repo_path)
-        success, output = await self._run_git_command(
-            repo_path, "push", "origin", branch
-        )
-        if not success:
-            return {"error": f"Failed to push: {output}", "commit_hash": commit_hash}
-        
-        return {
-            "success": True,
-            "commit_hash": commit_hash,
-            "branch": branch,
-            "message": f"Committed and pushed: {commit_hash}",
-        }
+        Args:
+            repo_slug: Repository slug
+            task_id: Task ID for the workspace to cleanup
+            
+        Returns:
+            True if cleanup was successful
+        """
+        if self.user:
+            try:
+                from services.workspace_manager import cleanup_task_workspace
+                
+                user_id = str(self.user.id)
+                await cleanup_task_workspace(user_id, task_id, repo_slug)
+                logger.info(f"Cleaned up task workspace for rejected task {task_id}")
+                
+                # Clear stored workspace info if it matches
+                if (self._current_task_workspace and 
+                    self._current_task_workspace.get("task_id") == task_id):
+                    self._current_task_workspace = None
+                
+                return True
+            except Exception as e:
+                logger.warning(f"Failed to cleanup task workspace: {e}")
+                return False
+        return True  # No cleanup needed for legacy mode
     
     async def post_rejection(
         self,
@@ -517,7 +964,8 @@ Write ONLY the reply text, no explanation or markdown formatting. Keep it profes
         if not rejection_message:
             rejection_message = "Thank you for the feedback. After review, we've decided not to implement this change at this time."
         
-        bitbucket = BitbucketSyncService()
+        # Use per-user BitbucketSyncService if user is available
+        bitbucket = BitbucketSyncService(user=self.user, db=self.db)
         
         try:
             result = await bitbucket.post_reply_and_resolve(
@@ -580,7 +1028,8 @@ Write ONLY the reply text, no explanation or markdown formatting. Keep it profes
         Returns:
             Dict with success status
         """
-        bitbucket = BitbucketSyncService()
+        # Use per-user BitbucketSyncService if user is available
+        bitbucket = BitbucketSyncService(user=self.user, db=self.db)
         
         try:
             if reply_message:

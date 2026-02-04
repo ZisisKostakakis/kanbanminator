@@ -11,6 +11,10 @@ import {
   deleteQuickReply,
   logout,
   updateSettings as apiUpdateSettings,
+  fetchBitbucketStatus,
+  getBitbucketConnectUrl,
+  disconnectBitbucket,
+  type BitbucketStatus,
 } from '../api';
 import type { AppConfig, RepoStatusMap, QuickReply } from '../types';
 import { 
@@ -53,11 +57,16 @@ export function SettingsModal() {
   // Notifications state
   const [notificationsEnabled, setNotificationsEnabled] = useState(settings.notifications_enabled);
   const [notificationPermission, setNotificationPermission] = useState<NotificationPermission | 'unsupported'>('default');
+  
+  // Bitbucket connection state
+  const [bitbucketStatus, setBitbucketStatus] = useState<BitbucketStatus | null>(null);
+  const [connectingBitbucket, setConnectingBitbucket] = useState(false);
 
   useEffect(() => {
     if (isSettingsOpen) {
       loadConfig();
       loadQuickReplies();
+      loadBitbucketStatus();
       setSyncEnabled(settings.sync_enabled);
       setSyncInterval(settings.sync_interval_minutes);
       setSelectedRepos(settings.repositories);
@@ -65,6 +74,40 @@ export function SettingsModal() {
       setNotificationPermission(getNotificationPermission());
     }
   }, [isSettingsOpen, settings]);
+  
+  const loadBitbucketStatus = async () => {
+    try {
+      const status = await fetchBitbucketStatus();
+      setBitbucketStatus(status);
+    } catch (e) {
+      console.error('Failed to load Bitbucket status:', e);
+    }
+  };
+  
+  const handleConnectBitbucket = async () => {
+    setConnectingBitbucket(true);
+    try {
+      const authUrl = await getBitbucketConnectUrl();
+      window.location.href = authUrl;
+    } catch (e) {
+      console.error('Failed to get Bitbucket connect URL:', e);
+      setConnectingBitbucket(false);
+    }
+  };
+  
+  const handleDisconnectBitbucket = async () => {
+    if (!confirm('Are you sure you want to disconnect your Bitbucket account?')) return;
+    
+    setConnectingBitbucket(true);
+    try {
+      await disconnectBitbucket();
+      await loadBitbucketStatus();
+    } catch (e) {
+      console.error('Failed to disconnect Bitbucket:', e);
+    } finally {
+      setConnectingBitbucket(false);
+    }
+  };
 
   const loadQuickReplies = async () => {
     try {
@@ -723,7 +766,7 @@ export function SettingsModal() {
                   <div className="space-y-6">
                     <div>
                       <h3 className="text-sm font-semibold mb-4" style={{ color: 'var(--text-primary)' }}>
-                        Account
+                        Google Account
                       </h3>
                       
                       {user && (
@@ -747,7 +790,99 @@ export function SettingsModal() {
                           </div>
                         </div>
                       )}
+                    </div>
+                    
+                    {/* Bitbucket Connection */}
+                    <div>
+                      <h3 className="text-sm font-semibold mb-4" style={{ color: 'var(--text-primary)' }}>
+                        Bitbucket Connection
+                      </h3>
                       
+                      <div className="p-4 rounded-lg" style={{ background: 'var(--bg-tertiary)' }}>
+                        {bitbucketStatus?.connected ? (
+                          <>
+                            <div className="flex items-center gap-3 mb-3">
+                              <div 
+                                className="w-10 h-10 rounded-lg flex items-center justify-center"
+                                style={{ background: 'rgba(16, 185, 129, 0.15)' }}
+                              >
+                                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="#34d399">
+                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                                </svg>
+                              </div>
+                              <div>
+                                <div className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
+                                  Connected as {bitbucketStatus.username}
+                                </div>
+                                <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                                  Your Bitbucket account is linked and ready to sync
+                                </div>
+                              </div>
+                            </div>
+                            <button
+                              onClick={handleDisconnectBitbucket}
+                              disabled={connectingBitbucket}
+                              className="w-full py-2 text-sm font-medium rounded-lg transition-all"
+                              style={{
+                                background: 'var(--bg-elevated)',
+                                color: '#f87171',
+                                border: '1px solid var(--border-default)',
+                                opacity: connectingBitbucket ? 0.6 : 1,
+                              }}
+                            >
+                              {connectingBitbucket ? 'Disconnecting...' : 'Disconnect Bitbucket'}
+                            </button>
+                          </>
+                        ) : bitbucketStatus?.oauth_configured ? (
+                          <>
+                            <div className="flex items-center gap-3 mb-3">
+                              <div 
+                                className="w-10 h-10 rounded-lg flex items-center justify-center"
+                                style={{ background: 'rgba(251, 191, 36, 0.15)' }}
+                              >
+                                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="#fbbf24">
+                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                </svg>
+                              </div>
+                              <div>
+                                <div className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
+                                  Not Connected
+                                </div>
+                                <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                                  Connect your Bitbucket account to sync PRs and make changes
+                                </div>
+                              </div>
+                            </div>
+                            <button
+                              onClick={handleConnectBitbucket}
+                              disabled={connectingBitbucket}
+                              className="w-full py-2.5 text-sm font-semibold rounded-lg transition-all flex items-center justify-center gap-2"
+                              style={{
+                                background: 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)',
+                                color: 'white',
+                                opacity: connectingBitbucket ? 0.6 : 1,
+                              }}
+                            >
+                              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
+                                <path d="M2.65 3C1.85 3 1.24 3.63 1.25 4.42V4.48L3.47 17.78C3.57 18.44 4.13 18.94 4.8 18.94H5L5.16 19H19.05L19.21 18.94H19.42C20.08 18.94 20.65 18.42 20.73 17.76L22.97 4.48C23.03 3.89 22.58 3.35 21.99 3.29C21.94 3.29 21.9 3.29 21.85 3.29L2.65 3M14.88 15.23H9.12L7.73 8.73H16.27L14.88 15.23Z" />
+                              </svg>
+                              {connectingBitbucket ? 'Connecting...' : 'Connect Bitbucket'}
+                            </button>
+                          </>
+                        ) : (
+                          <div className="text-center py-4">
+                            <div className="text-sm" style={{ color: 'var(--text-muted)' }}>
+                              Bitbucket OAuth is not configured on this server.
+                              <br />
+                              Contact your administrator.
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    
+                    {/* Sign Out */}
+                    <div className="pt-4" style={{ borderTop: '1px solid var(--border-subtle)' }}>
                       <button
                         onClick={handleLogout}
                         className="w-full py-2.5 text-sm font-semibold rounded-lg transition-all"

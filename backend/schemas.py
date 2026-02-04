@@ -32,6 +32,7 @@ class TaskBase(BaseModel):
     comment_resolved: bool = False
     file_path: Optional[str] = None
     line_number: Optional[int] = None
+    code_context: Optional[str] = None
 
 
 class TaskCreate(TaskBase):
@@ -42,6 +43,8 @@ class TaskResponse(TaskBase):
     id: str
     status: TaskStatus
     action_type: Optional[ActionType] = None
+    ignored: bool = False
+    state_history: Optional[list] = None
     proposed_changes: Optional[dict] = None
     commit_hash: Optional[str] = None
     created_at: Optional[datetime] = None
@@ -204,3 +207,8 @@ class QuickReplyResponse(QuickReplyBase):
 class ApplyQuickReplyRequest(BaseModel):
     """Request to apply a quick reply to a task."""
     pass  # No additional fields needed, reply_id is in URL
+
+
+class CustomReplyRequest(BaseModel):
+    """Request to post a custom reply to a comment."""
+    message: str

@@ -112,8 +112,8 @@ export function AppProvider({ children }: AppProviderProps) {
   const [sortBy, setSortBy] = useState<'created_at' | 'updated_at' | 'pr_id' | 'repo_slug'>('created_at');
   const [sortAscending, setSortAscending] = useState(false);
   
-  // Grouping
-  const [groupBy, setGroupBy] = useState<'none' | 'repo_slug' | 'pr_id'>('none');
+  // Grouping - default to grouping by PR so all comment threads for a PR are visible together
+  const [groupBy, setGroupBy] = useState<'none' | 'repo_slug' | 'pr_id'>('pr_id');
   
   // Mobile detection
   const [isMobile, setIsMobile] = useState(false);

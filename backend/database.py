@@ -26,29 +26,64 @@ def _run_migrations():
     workspace = os.getenv("BITBUCKET_WORKSPACE", "")
     
     with engine.connect() as conn:
-        # Check existing columns
+        # ===== Tasks table migrations =====
         result = conn.execute(text("PRAGMA table_info(tasks)"))
-        columns = [row[1] for row in result.fetchall()]
+        task_columns = [row[1] for row in result.fetchall()]
         
         # Add comment_resolved column if missing
-        if "comment_resolved" not in columns:
+        if "comment_resolved" not in task_columns:
             conn.execute(text("ALTER TABLE tasks ADD COLUMN comment_resolved BOOLEAN DEFAULT 0"))
             conn.commit()
         
         # Add workspace column if missing
-        if "workspace" not in columns:
+        if "workspace" not in task_columns:
             # Add workspace column with default value from environment
             conn.execute(text(f"ALTER TABLE tasks ADD COLUMN workspace VARCHAR DEFAULT '{workspace}'"))
             conn.commit()
         
         # Add state_history column if missing (JSON for tracking state transitions)
-        if "state_history" not in columns:
+        if "state_history" not in task_columns:
             conn.execute(text("ALTER TABLE tasks ADD COLUMN state_history JSON DEFAULT '[]'"))
             conn.commit()
         
         # Add user_id column if missing (for multi-user support)
-        if "user_id" not in columns:
+        if "user_id" not in task_columns:
             conn.execute(text("ALTER TABLE tasks ADD COLUMN user_id VARCHAR"))
+            conn.commit()
+        
+        # Add code_context column if missing (for inline comment code snippets)
+        if "code_context" not in task_columns:
+            conn.execute(text("ALTER TABLE tasks ADD COLUMN code_context TEXT"))
+            conn.commit()
+        
+        # Add ignored column if missing (for filtering out tasks that don't need action)
+        if "ignored" not in task_columns:
+            conn.execute(text("ALTER TABLE tasks ADD COLUMN ignored BOOLEAN DEFAULT 0"))
+            conn.commit()
+        
+        # ===== Users table migrations =====
+        result = conn.execute(text("PRAGMA table_info(users)"))
+        user_columns = [row[1] for row in result.fetchall()]
+        
+        # Add Bitbucket OAuth token columns if missing
+        if "bitbucket_access_token" not in user_columns:
+            conn.execute(text("ALTER TABLE users ADD COLUMN bitbucket_access_token TEXT"))
+            conn.commit()
+        
+        if "bitbucket_refresh_token" not in user_columns:
+            conn.execute(text("ALTER TABLE users ADD COLUMN bitbucket_refresh_token TEXT"))
+            conn.commit()
+        
+        if "bitbucket_token_expires_at" not in user_columns:
+            conn.execute(text("ALTER TABLE users ADD COLUMN bitbucket_token_expires_at DATETIME"))
+            conn.commit()
+        
+        if "bitbucket_account_id" not in user_columns:
+            conn.execute(text("ALTER TABLE users ADD COLUMN bitbucket_account_id VARCHAR"))
+            conn.commit()
+        
+        if "bitbucket_username" not in user_columns:
+            conn.execute(text("ALTER TABLE users ADD COLUMN bitbucket_username VARCHAR"))
             conn.commit()
 
 

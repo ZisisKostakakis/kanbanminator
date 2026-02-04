@@ -1,18 +1,20 @@
-import { useState, useEffect } from 'react';
-import type { Task } from '../types';
+import { useState, useEffect, useRef } from 'react';
+import type { Task, AgentLogEntry } from '../types';
 import { getBitbucketPrUrl, getBitbucketCommentUrl } from '../types';
 import { ConversationThread } from './ConversationThread';
 import { DiffViewer } from './DiffViewer';
-import { cancelTask, editProposedChanges } from '../api';
+import { cancelTask, editProposedChanges, postCustomReply } from '../api';
 
 interface TaskDetailModalProps {
   task: Task | null;
   onClose: () => void;
   onAccept: (taskId: string) => void;
   onReject: (taskId: string) => void;
-  onApprove: (taskId: string, commitMessage?: string) => void;
+  onApprove: (taskId: string, commitMessage?: string) => Promise<void>;
   onSendBack: (taskId: string) => void;
   onTaskUpdated?: () => void;
+  agentLogs?: AgentLogEntry[];
+  onClearLogs?: (taskId: string) => void;
 }
 
 export function TaskDetailModal({
@@ -23,6 +25,8 @@ export function TaskDetailModal({
   onApprove,
   onSendBack,
   onTaskUpdated,
+  agentLogs = [],
+  onClearLogs,
 }: TaskDetailModalProps) {
   const [showPrompt, setShowPrompt] = useState(false);
   const [editingDraft, setEditingDraft] = useState(false);
@@ -31,17 +35,35 @@ export function TaskDetailModal({
   const [cancelling, setCancelling] = useState(false);
   const [saving, setSaving] = useState(false);
   const [elapsedTime, setElapsedTime] = useState(0);
+  const [logsExpanded, setLogsExpanded] = useState(true);
+  const [showCustomReply, setShowCustomReply] = useState(false);
+  const [customReplyMessage, setCustomReplyMessage] = useState('');
+  const [sendingReply, setSendingReply] = useState(false);
+  const [approving, setApproving] = useState(false);
+  const logContainerRef = useRef<HTMLDivElement>(null);
 
   // Track elapsed time for in-progress tasks
   useEffect(() => {
     if (task?.status === 'in_progress' && task.updated_at) {
       const startTime = new Date(task.updated_at).getTime();
+      // Set initial elapsed time immediately
+      setElapsedTime(Math.floor((Date.now() - startTime) / 1000));
       const interval = setInterval(() => {
         setElapsedTime(Math.floor((Date.now() - startTime) / 1000));
       }, 1000);
       return () => clearInterval(interval);
+    } else {
+      // Reset elapsed time when not in progress
+      setElapsedTime(0);
     }
   }, [task?.status, task?.updated_at]);
+
+  // Auto-scroll logs to bottom when new logs arrive
+  useEffect(() => {
+    if (logContainerRef.current && logsExpanded) {
+      logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
+    }
+  }, [agentLogs, logsExpanded]);
 
   // Reset edit state when task changes
   useEffect(() => {
@@ -51,6 +73,9 @@ export function TaskDetailModal({
     setEditingDraft(false);
     setShowPrompt(false);
     setCommitMessage('');
+    setShowCustomReply(false);
+    setCustomReplyMessage('');
+    setApproving(false);
   }, [task?.id, task?.proposed_changes?.draft_message]);
 
   if (!task) return null;
@@ -89,6 +114,33 @@ export function TaskDetailModal({
       console.error('Failed to save draft:', e);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSendCustomReply = async () => {
+    if (!customReplyMessage.trim()) return;
+    setSendingReply(true);
+    try {
+      await postCustomReply(task.id, customReplyMessage.trim());
+      setCustomReplyMessage('');
+      setShowCustomReply(false);
+      onTaskUpdated?.();
+    } catch (e) {
+      console.error('Failed to send custom reply:', e);
+    } finally {
+      setSendingReply(false);
+    }
+  };
+
+  const handleApproveAndPush = async () => {
+    setApproving(true);
+    try {
+      await onApprove(task.id, commitMessage || undefined);
+      onClose();
+    } catch (e) {
+      console.error('Failed to approve task:', e);
+    } finally {
+      setApproving(false);
     }
   };
 
@@ -174,7 +226,7 @@ export function TaskDetailModal({
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
-          {/* File location */}
+          {/* File location and code context */}
           {task.file_path && (
             <div 
               className="rounded-xl p-4"
@@ -184,12 +236,56 @@ export function TaskDetailModal({
                 <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
                 </svg>
-                Location
+                Code Location
               </div>
               <code className="text-sm text-blue-400 font-mono">
                 {task.file_path}
                 {task.line_number && <span style={{ color: 'var(--text-muted)' }}>:{task.line_number}</span>}
               </code>
+              
+              {/* Code context snippet */}
+              {task.code_context && (
+                <div className="mt-3">
+                  <div 
+                    className="text-xs mb-1.5 flex items-center gap-1.5" 
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4" />
+                    </svg>
+                    Code Context
+                  </div>
+                  <pre 
+                    className="rounded-lg p-3 text-xs font-mono overflow-x-auto"
+                    style={{ 
+                      background: 'var(--bg-elevated)', 
+                      border: '1px solid var(--border-subtle)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    {task.code_context.split('\n').map((line, idx) => {
+                      // Check if this is the highlighted line (starts with "→")
+                      const isHighlighted = line.startsWith('→');
+                      return (
+                        <div 
+                          key={idx}
+                          className="leading-relaxed"
+                          style={{
+                            background: isHighlighted ? 'rgba(251, 191, 36, 0.15)' : undefined,
+                            color: isHighlighted ? '#fbbf24' : undefined,
+                            marginLeft: '-0.75rem',
+                            marginRight: '-0.75rem',
+                            paddingLeft: '0.75rem',
+                            paddingRight: '0.75rem',
+                          }}
+                        >
+                          {line}
+                        </div>
+                      );
+                    })}
+                  </pre>
+                </div>
+              )}
             </div>
           )}
 
@@ -205,7 +301,7 @@ export function TaskDetailModal({
               <span>Conversation Thread</span>
             </div>
             {task.comment_content ? (
-              <ConversationThread content={task.comment_content} />
+              <ConversationThread content={task.comment_content} fallbackAuthor={task.comment_author} />
             ) : (
               <p className="text-sm italic" style={{ color: 'var(--text-muted)' }}>
                 No comments available
@@ -245,19 +341,104 @@ export function TaskDetailModal({
                 />
               </div>
               
-              <button
-                onClick={handleCancel}
-                disabled={cancelling}
-                className="text-xs px-3 py-1.5 rounded-lg transition-all"
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleCancel}
+                  disabled={cancelling}
+                  className="text-xs px-3 py-1.5 rounded-lg transition-all"
+                  style={{
+                    background: 'rgba(239, 68, 68, 0.15)',
+                    color: '#f87171',
+                    border: '1px solid rgba(239, 68, 68, 0.2)',
+                    opacity: cancelling ? 0.5 : 1,
+                  }}
+                >
+                  {cancelling ? 'Cancelling...' : 'Cancel'}
+                </button>
+                
+                <button
+                onClick={() => setLogsExpanded(!logsExpanded)}
+                className="text-xs px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5"
                 style={{
-                  background: 'rgba(239, 68, 68, 0.15)',
-                  color: '#f87171',
-                  border: '1px solid rgba(239, 68, 68, 0.2)',
-                  opacity: cancelling ? 0.5 : 1,
+                  background: 'rgba(59, 130, 246, 0.15)',
+                  color: '#60a5fa',
+                  border: '1px solid rgba(59, 130, 246, 0.2)',
                 }}
               >
-                {cancelling ? 'Cancelling...' : 'Cancel'}
+                <svg 
+                  className={`w-3 h-3 transition-transform ${logsExpanded ? 'rotate-180' : ''}`} 
+                  fill="none" 
+                  viewBox="0 0 24 24" 
+                  stroke="currentColor"
+                >
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                </svg>
+                {logsExpanded ? 'Hide Output' : 'Show Output'}
+                {agentLogs.length > 0 && (
+                  <span 
+                    className="px-1.5 py-0.5 rounded text-xs"
+                    style={{ background: 'rgba(59, 130, 246, 0.2)' }}
+                  >
+                    {agentLogs.length}
+                  </span>
+                )}
               </button>
+              </div>
+              
+              {/* Agent logs viewer - always show when expanded during processing */}
+              {logsExpanded && (
+                <div className="mt-3">
+                  <div 
+                    className="text-xs mb-2 flex items-center gap-1.5" 
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                    </svg>
+                    <span>Agent Output</span>
+                  </div>
+                  <div 
+                    ref={logContainerRef}
+                    className="rounded-lg overflow-hidden font-mono text-xs"
+                    style={{ 
+                      background: 'rgba(0, 0, 0, 0.4)',
+                      border: '1px solid rgba(0, 0, 0, 0.3)',
+                      maxHeight: '200px',
+                      overflowY: 'auto',
+                    }}
+                  >
+                    <div className="p-3 space-y-0.5">
+                      {agentLogs.length === 0 ? (
+                        <div 
+                          className="leading-relaxed flex items-center gap-2"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          <svg className="w-3 h-3 animate-pulse" fill="currentColor" viewBox="0 0 8 8">
+                            <circle cx="4" cy="4" r="3" />
+                          </svg>
+                          Waiting for agent output...
+                        </div>
+                      ) : (
+                        agentLogs.map((log, index) => (
+                          <div 
+                            key={index}
+                            className="leading-relaxed"
+                            style={{ 
+                              color: log.stream_type === 'stderr' ? '#f87171' : '#a5b4c6',
+                              wordBreak: 'break-word',
+                            }}
+                          >
+                            {log.stream_type === 'stderr' && (
+                              <span style={{ color: '#ef4444', marginRight: '4px' }}>!</span>
+                            )}
+                            {log.line}
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -425,6 +606,86 @@ export function TaskDetailModal({
             </div>
           )}
 
+          {/* Agent logs for completed tasks (review/done) */}
+          {task.status !== 'in_progress' && agentLogs.length > 0 && (
+            <div 
+              className="rounded-xl p-4"
+              style={{ background: 'var(--bg-tertiary)', border: '1px solid var(--border-subtle)' }}
+            >
+              <button
+                onClick={() => setLogsExpanded(!logsExpanded)}
+                className="w-full flex items-center justify-between text-xs font-medium"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                <div className="flex items-center gap-1.5">
+                  <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                  </svg>
+                  <span>Agent Execution Log</span>
+                  <span 
+                    className="px-1.5 py-0.5 rounded text-xs"
+                    style={{ background: 'rgba(59, 130, 246, 0.15)', color: '#60a5fa' }}
+                  >
+                    {agentLogs.length}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  {onClearLogs && (
+                    <span
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onClearLogs(task.id);
+                      }}
+                      className="text-xs px-2 py-0.5 rounded hover:bg-white/10 cursor-pointer"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      Clear
+                    </span>
+                  )}
+                  <svg 
+                    className={`w-3 h-3 transition-transform ${logsExpanded ? 'rotate-180' : ''}`}
+                    fill="none" 
+                    viewBox="0 0 24 24" 
+                    stroke="currentColor"
+                  >
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                  </svg>
+                </div>
+              </button>
+              
+              {logsExpanded && (
+                <div 
+                  ref={logContainerRef}
+                  className="mt-3 rounded-lg overflow-hidden font-mono text-xs"
+                  style={{ 
+                    background: 'rgba(0, 0, 0, 0.4)',
+                    border: '1px solid rgba(0, 0, 0, 0.3)',
+                    maxHeight: '200px',
+                    overflowY: 'auto',
+                  }}
+                >
+                  <div className="p-3 space-y-0.5">
+                    {agentLogs.map((log, index) => (
+                      <div 
+                        key={index}
+                        className="leading-relaxed"
+                        style={{ 
+                          color: log.stream_type === 'stderr' ? '#f87171' : '#a5b4c6',
+                          wordBreak: 'break-word',
+                        }}
+                      >
+                        {log.stream_type === 'stderr' && (
+                          <span style={{ color: '#ef4444', marginRight: '4px' }}>!</span>
+                        )}
+                        {log.line}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Commit message input for review status */}
           {task.status === 'review' && task.action_type === 'accept' && (
             <div 
@@ -468,9 +729,80 @@ export function TaskDetailModal({
 
         {/* Footer actions */}
         <div 
-          className="flex gap-3 p-5"
+          className="p-5 space-y-3"
           style={{ borderTop: '1px solid var(--border-subtle)' }}
         >
+          {/* Custom reply section for todo and comments */}
+          {(task.status === 'todo' || task.status === 'comments') && (
+            <div className="space-y-2">
+              {showCustomReply ? (
+                <div className="space-y-2">
+                  <textarea
+                    value={customReplyMessage}
+                    onChange={(e) => setCustomReplyMessage(e.target.value)}
+                    placeholder="Type your reply..."
+                    rows={3}
+                    className="w-full px-3 py-2 text-sm rounded-lg resize-none"
+                    style={{
+                      background: 'var(--bg-elevated)',
+                      border: '1px solid var(--border-default)',
+                      color: 'var(--text-primary)',
+                    }}
+                    autoFocus
+                  />
+                  <div className="flex gap-2">
+                    <button
+                      onClick={handleSendCustomReply}
+                      disabled={sendingReply || !customReplyMessage.trim()}
+                      className="flex-1 inline-flex items-center justify-center gap-2 py-2 px-4 font-medium rounded-lg transition-all text-sm"
+                      style={{
+                        background: 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)',
+                        color: 'white',
+                        opacity: sendingReply || !customReplyMessage.trim() ? 0.5 : 1,
+                        boxShadow: '0 2px 8px rgba(99, 102, 241, 0.3)',
+                      }}
+                    >
+                      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
+                      </svg>
+                      {sendingReply ? 'Sending...' : 'Send Reply'}
+                    </button>
+                    <button
+                      onClick={() => {
+                        setShowCustomReply(false);
+                        setCustomReplyMessage('');
+                      }}
+                      className="px-4 py-2 text-sm rounded-lg"
+                      style={{
+                        background: 'var(--bg-elevated)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  onClick={() => setShowCustomReply(true)}
+                  className="w-full inline-flex items-center justify-center gap-2 py-2 px-4 font-medium rounded-lg transition-all text-sm"
+                  style={{
+                    background: 'rgba(99, 102, 241, 0.1)',
+                    color: '#818cf8',
+                    border: '1px solid rgba(99, 102, 241, 0.2)',
+                  }}
+                >
+                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6" />
+                  </svg>
+                  Reply to Comment
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Main action buttons */}
+          <div className="flex gap-3">
           {task.status === 'todo' && (
             <>
               <button
@@ -525,32 +857,49 @@ export function TaskDetailModal({
           {task.status === 'review' && (
             <>
               <button
-                onClick={() => {
-                  onApprove(task.id, commitMessage || undefined);
-                  onClose();
-                }}
+                onClick={handleApproveAndPush}
+                disabled={approving}
                 className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 font-semibold rounded-lg transition-all"
                 style={{
-                  background: 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)',
+                  background: approving 
+                    ? 'rgba(59, 130, 246, 0.3)' 
+                    : 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)',
                   color: 'white',
-                  boxShadow: '0 2px 12px rgba(59, 130, 246, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.15)',
+                  boxShadow: approving 
+                    ? 'none' 
+                    : '0 2px 12px rgba(59, 130, 246, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.15)',
+                  cursor: approving ? 'not-allowed' : 'pointer',
                 }}
               >
-                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-                Approve & Push
+                {approving ? (
+                  <>
+                    <svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                    </svg>
+                    Pushing...
+                  </>
+                ) : (
+                  <>
+                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                    Approve & Push
+                  </>
+                )}
               </button>
               <button
                 onClick={() => {
                   onSendBack(task.id);
                   onClose();
                 }}
+                disabled={approving}
                 className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 font-semibold rounded-lg transition-all"
                 style={{
                   background: 'rgba(255, 255, 255, 0.06)',
                   color: 'var(--text-secondary)',
                   border: '1px solid rgba(255, 255, 255, 0.1)',
+                  opacity: approving ? 0.5 : 1,
+                  cursor: approving ? 'not-allowed' : 'pointer',
                 }}
               >
                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -572,6 +921,19 @@ export function TaskDetailModal({
               Task completed
             </div>
           )}
+
+          {task.status === 'comments' && !showCustomReply && (
+            <div 
+              className="flex-1 text-center py-3 rounded-lg flex items-center justify-center gap-2"
+              style={{ background: 'rgba(139, 92, 246, 0.1)', color: '#a78bfa' }}
+            >
+              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+              </svg>
+              Reply-only comment
+            </div>
+          )}
+          </div>
         </div>
       </div>
     </div>

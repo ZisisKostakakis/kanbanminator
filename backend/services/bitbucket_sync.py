@@ -3,17 +3,25 @@ Bitbucket Sync Service
 
 Fetches unresolved PR comments from Bitbucket using the existing MCP server tools.
 This service reuses the Bitbucket MCP server's functionality via direct API calls.
+
+Supports two authentication modes:
+1. Per-user OAuth tokens (for multi-tenant deployment)
+2. Legacy app password via environment variables (for backward compatibility)
 """
 
 import os
 import json
 import logging
-from typing import Optional, Any
+from typing import Optional, Any, TYPE_CHECKING
 from datetime import datetime, timedelta
 from collections import defaultdict
 from dataclasses import dataclass, field
 import httpx
 from dotenv import load_dotenv
+
+if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
+    from models import User
 
 load_dotenv()
 
@@ -21,9 +29,10 @@ load_dotenv()
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 
-# Bitbucket API credentials (shared with MCP server)
-USERNAME = os.getenv("BITBUCKET_USERNAME") or "x-token-auth"
-PASSWORD = os.getenv("BITBUCKET_APP_PASSWORD")
+# Legacy Bitbucket API credentials (used when no user is provided)
+# These are used for backward compatibility and service-level operations
+LEGACY_USERNAME = os.getenv("BITBUCKET_USERNAME") or "x-token-auth"
+LEGACY_PASSWORD = os.getenv("BITBUCKET_APP_PASSWORD")
 WORKSPACE = os.getenv("BITBUCKET_WORKSPACE")
 BASE_URL = "https://api.bitbucket.org/2.0"
 
@@ -246,14 +255,68 @@ response_cache = ResponseCache(ttl_seconds=30)
 
 
 class BitbucketSyncService:
-    """Service to sync PR comments from Bitbucket."""
+    """
+    Service to sync PR comments from Bitbucket.
     
-    def __init__(self):
-        self.auth = (USERNAME, PASSWORD or "")
+    Supports two authentication modes:
+    1. Per-user OAuth tokens: Pass user and db to constructor
+    2. Legacy app password: No arguments (uses environment variables)
+    """
+    
+    def __init__(
+        self, 
+        user: Optional["User"] = None, 
+        db: Optional["Session"] = None,
+    ):
+        """
+        Initialize the Bitbucket sync service.
+        
+        Args:
+            user: Optional User model with Bitbucket OAuth tokens
+            db: Optional database session for token refresh
+        """
+        self.user = user
+        self.db = db
         self.workspace = WORKSPACE
+        self._oauth_token: Optional[str] = None  # Cached OAuth token
+        
         # Track context for stats (set by calling methods)
         self._current_category: str = "unknown"
         self._current_for_author: bool = False
+    
+    async def _get_auth_headers(self) -> dict:
+        """
+        Get authentication headers for API requests.
+        
+        Uses OAuth Bearer token if user is provided and has valid tokens,
+        otherwise falls back to legacy Basic Auth with app password.
+        """
+        if self.user and self.db:
+            # Try to use per-user OAuth token
+            if not self._oauth_token:
+                from services.bitbucket_auth import get_valid_access_token
+                self._oauth_token = await get_valid_access_token(self.db, self.user)
+            
+            if self._oauth_token:
+                return {"Authorization": f"Bearer {self._oauth_token}"}
+            # Fall through to legacy auth if no OAuth token
+            elif LEGACY_PASSWORD:
+                logger.debug("User has no OAuth token, falling back to legacy app password")
+                return {}
+            else:
+                raise ValueError("User has no valid Bitbucket connection and no legacy app password configured")
+        else:
+            # Legacy mode: no headers needed, use auth tuple in requests
+            return {}
+    
+    def _get_legacy_auth(self) -> Optional[tuple]:
+        """Get legacy Basic Auth tuple if no OAuth token is available."""
+        # Use legacy auth if: no user provided, OR user has no OAuth token
+        if self.user and self.db and self._oauth_token:
+            return None  # Use OAuth headers instead
+        if LEGACY_PASSWORD:
+            return (LEGACY_USERNAME, LEGACY_PASSWORD)
+        return None
     
     async def _api_request(
         self, 
@@ -268,15 +331,19 @@ class BitbucketSyncService:
         cat = category or self._current_category
         is_author = for_author if for_author is not None else self._current_for_author
         
+        # Get auth method
+        headers = await self._get_auth_headers()
+        auth = self._get_legacy_auth()
+        
         async with httpx.AsyncClient() as client:
             if method == "GET":
-                resp = await client.get(url, auth=self.auth)
+                resp = await client.get(url, headers=headers, auth=auth)
             elif method == "POST":
-                resp = await client.post(url, auth=self.auth, json=json_data)
+                resp = await client.post(url, headers=headers, auth=auth, json=json_data)
             elif method == "PUT":
-                resp = await client.put(url, auth=self.auth, json=json_data)
+                resp = await client.put(url, headers=headers, auth=auth, json=json_data)
             elif method == "DELETE":
-                resp = await client.delete(url, auth=self.auth)
+                resp = await client.delete(url, headers=headers, auth=auth)
             else:
                 raise ValueError(f"Unsupported HTTP method: {method}")
             
@@ -315,9 +382,13 @@ class BitbucketSyncService:
         cat = category or self._current_category
         is_author = for_author if for_author is not None else self._current_for_author
         
+        # Get auth method
+        headers = await self._get_auth_headers()
+        auth = self._get_legacy_auth()
+        
         async with httpx.AsyncClient() as client:
             while url and page_count < max_pages:
-                resp = await client.get(url, auth=self.auth)
+                resp = await client.get(url, headers=headers, auth=auth)
                 if resp.status_code >= 400:
                     # Record failed call
                     api_stats.record(
@@ -538,6 +609,143 @@ class BitbucketSyncService:
         if return_resolved_ids:
             return unresolved, resolved_ids
         return unresolved
+    
+    async def get_file_content(
+        self, 
+        repo_slug: str, 
+        commit_or_branch: str, 
+        file_path: str
+    ) -> Optional[str]:
+        """
+        Fetch raw file content from a specific commit or branch.
+        
+        Args:
+            repo_slug: Repository slug
+            commit_or_branch: Commit hash or branch name
+            file_path: Path to the file in the repository
+            
+        Returns:
+            File content as string, or None if not found
+        """
+        import urllib.parse
+        
+        # URL encode the file path and branch/commit
+        path_encoded = urllib.parse.quote(file_path, safe='')
+        ref_encoded = urllib.parse.quote(commit_or_branch, safe='')
+        
+        endpoint = f"/repositories/{self.workspace}/{repo_slug}/src/{ref_encoded}/{path_encoded}"
+        
+        # Get auth headers
+        headers = await self._get_auth_headers()
+        # Request raw content, not JSON metadata
+        headers["Accept"] = "text/plain"
+        auth = self._get_legacy_auth()
+        
+        url = f"{BASE_URL}{endpoint}"
+        
+        async with httpx.AsyncClient(follow_redirects=True, timeout=30.0) as client:
+            try:
+                resp = await client.get(url, headers=headers, auth=auth)
+                if resp.status_code == 200:
+                    content_type = resp.headers.get("content-type", "")
+                    # If we got JSON instead of raw content, it's metadata not the file
+                    if "application/json" in content_type:
+                        logger.debug(f"Got JSON instead of raw content for {file_path}")
+                        return None
+                    logger.debug(f"Successfully fetched code context for {file_path}:{commit_or_branch}")
+                    return resp.text
+                else:
+                    logger.warning(f"Failed to fetch file {file_path} from {commit_or_branch}: HTTP {resp.status_code}")
+                    return None
+            except Exception as e:
+                logger.warning(f"Error fetching file {file_path}: {e}")
+                return None
+    
+    async def get_code_context(
+        self, 
+        repo_slug: str, 
+        source_branch: str, 
+        file_path: str, 
+        line_number: int,
+        context_lines: int = 3
+    ) -> Optional[str]:
+        """
+        Get code context (surrounding lines) for a specific line in a file.
+        
+        Args:
+            repo_slug: Repository slug
+            source_branch: Source branch of the PR
+            file_path: Path to the file
+            line_number: The line number the comment is attached to
+            context_lines: Number of lines to include before and after
+            
+        Returns:
+            Formatted code snippet with line numbers, or None if not available
+        """
+        content = await self.get_file_content(repo_slug, source_branch, file_path)
+        if not content:
+            return None
+        
+        lines = content.split('\n')
+        total_lines = len(lines)
+        
+        # Calculate the range of lines to include
+        start_line = max(1, line_number - context_lines)
+        end_line = min(total_lines, line_number + context_lines)
+        
+        # Extract the relevant lines with line numbers
+        code_lines = []
+        for i in range(start_line, end_line + 1):
+            line_content = lines[i - 1] if i <= total_lines else ""
+            # Mark the commented line
+            marker = "→ " if i == line_number else "  "
+            code_lines.append(f"{marker}{i:4d} | {line_content}")
+        
+        return '\n'.join(code_lines)
+    
+    async def enrich_comments_with_code_context(
+        self,
+        comments: list[dict],
+        repo_slug: str,
+        source_branch: str,
+        context_lines: int = 3
+    ) -> list[dict]:
+        """
+        Add code context to comments that have file_path and line_number.
+        
+        Args:
+            comments: List of comment dicts from get_unresolved_comments
+            repo_slug: Repository slug
+            source_branch: Source branch of the PR
+            context_lines: Number of lines to include before and after
+            
+        Returns:
+            Comments list with code_context added where applicable
+        """
+        inline_count = 0
+        enriched_count = 0
+        
+        for comment in comments:
+            file_path = comment.get("file_path")
+            line_number = comment.get("line_number")
+            
+            if file_path and line_number:
+                inline_count += 1
+                code_context = await self.get_code_context(
+                    repo_slug, 
+                    source_branch, 
+                    file_path, 
+                    line_number,
+                    context_lines
+                )
+                comment["code_context"] = code_context
+                if code_context:
+                    enriched_count += 1
+        
+        if inline_count > 0:
+            logger.info(f"[{repo_slug}] Enriched {enriched_count}/{inline_count} inline comments with code context")
+        
+        return comments
     
     async def get_comment_resolution_status(self, repo_slug: str, pr_id: int, comment_ids: list[int], for_author: bool = True) -> dict[int, bool]:
         """
@@ -977,7 +1185,7 @@ class BitbucketSyncService:
             logger.info("No author filter set - syncing all PRs (set BITBUCKET_PR_AUTHOR to filter)")
         
         # Check credentials
-        if not PASSWORD:
+        if not LEGACY_PASSWORD:
             logger.error("BITBUCKET_APP_PASSWORD not set - sync will fail")
         if not WORKSPACE:
             logger.error("BITBUCKET_WORKSPACE not set - sync will fail")
@@ -996,6 +1204,14 @@ class BitbucketSyncService:
                     
                     # Get unresolved comments - these are for author's PRs
                     comments = await self.get_unresolved_comments(repo_slug, pr_id, for_author=True)
+                    
+                    # Enrich comments with code context for inline comments
+                    source_branch = pr.get("source_branch", "")
+                    if source_branch:
+                        comments = await self.enrich_comments_with_code_context(
+                            comments, repo_slug, source_branch
+                        )
+                    
                     total_replies = sum(c.get("reply_count", 0) for c in comments)
                     logger.info(f"[{repo_slug}] PR #{pr_id} '{pr.get('title', 'N/A')[:50]}' - {len(comments)} comment threads ({total_replies} replies)")
                     
@@ -1014,7 +1230,9 @@ class BitbucketSyncService:
                             "comment_content": comment["content"],
                             "file_path": comment.get("file_path"),
                             "line_number": comment.get("line_number"),
+                            "code_context": comment.get("code_context"),
                             "status": "todo",
+                            "created_on": comment.get("created_on"),  # Bitbucket timestamp
                         })
                         
             except Exception as e:
@@ -1050,7 +1268,7 @@ class BitbucketSyncService:
             logger.info(f"Filtering PRs by author: '{author_filter}'")
         
         # Check credentials
-        if not PASSWORD:
+        if not LEGACY_PASSWORD:
             logger.error("BITBUCKET_APP_PASSWORD not set - sync will fail")
         if not WORKSPACE:
             logger.error("BITBUCKET_WORKSPACE not set - sync will fail")
@@ -1100,6 +1318,12 @@ class BitbucketSyncService:
                         )
                         all_resolved_ids.update(resolved_ids)
                         
+                        # Enrich comments with code context for inline comments
+                        if source_branch:
+                            comments = await self.enrich_comments_with_code_context(
+                                comments, repo_slug, source_branch
+                            )
+                        
                         total_replies = sum(c.get("reply_count", 0) for c in comments)
                         logger.info(f"[{repo_slug}] PR #{pr_id} '{pr.get('title', 'N/A')[:50]}' - {len(comments)} comments ({total_replies} replies), {len(resolved_ids)} resolved")
                         
@@ -1118,7 +1342,9 @@ class BitbucketSyncService:
                                 "comment_content": comment["content"],
                                 "file_path": comment.get("file_path"),
                                 "line_number": comment.get("line_number"),
+                                "code_context": comment.get("code_context"),
                                 "status": "todo",
+                                "created_on": comment.get("created_on"),  # Bitbucket timestamp
                             })
                         
                         # Fetch build statuses (1 API call per user's PR)

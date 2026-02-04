@@ -48,6 +48,16 @@ export type AgentStage =
   | 'applying_changes'
   | 'completed';
 
+// Agent log entry for streaming output
+export interface AgentLogEntry {
+  line: string;
+  stream_type: 'stdout' | 'stderr';
+  timestamp: number;
+}
+
+// Agent logs by task ID (for real-time monitoring)
+export type AgentLogsByTask = Record<string, AgentLogEntry[]>;
+
 export interface Task {
   id: string;
   workspace: string;
@@ -61,8 +71,10 @@ export interface Task {
   comment_resolved: boolean;
   file_path: string | null;
   line_number: number | null;
+  code_context: string | null;
   status: TaskStatus;
   action_type: ActionType | null;
+  ignored: boolean;
   state_history: StateHistoryEntry[];
   proposed_changes: ProposedChanges | null;
   commit_hash: string | null;
@@ -140,7 +152,7 @@ export interface SyncConfig {
 
 export interface BulkActionRequest {
   task_ids: string[];
-  action: 'accept' | 'reject' | 'move_to_comments' | 'move_to_todo' | 'archive';
+  action: 'accept' | 'reject' | 'move_to_comments' | 'move_to_todo' | 'archive' | 'ignore' | 'unignore';
   custom_instructions?: string;
   reason?: string;
 }

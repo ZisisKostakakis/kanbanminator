@@ -31,6 +31,7 @@ from schemas import (
     QuickReplyCreate,
     QuickReplyUpdate,
     QuickReplyResponse,
+    CustomReplyRequest,
 )
 from services.bitbucket_sync import BitbucketSyncService, api_stats, response_cache, REPOSITORIES, PR_AUTHOR_FILTER
 from services.agent_trigger import AgentTrigger
@@ -226,6 +227,110 @@ async def auth_logout():
     return {"success": True, "message": "Logged out successfully"}
 
 
+# ============== BITBUCKET OAUTH ENDPOINTS ==============
+
+
+from services.bitbucket_auth import (
+    get_authorization_url,
+    connect_bitbucket_account,
+    clear_bitbucket_tokens,
+    is_bitbucket_oauth_configured,
+    BitbucketOAuthError,
+)
+
+
+@app.get("/api/bitbucket/connect")
+async def bitbucket_connect(
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Initiate Bitbucket OAuth flow.
+    Returns the authorization URL to redirect the user to.
+    """
+    if not is_bitbucket_oauth_configured():
+        raise HTTPException(
+            status_code=500,
+            detail="Bitbucket OAuth not configured. Contact administrator."
+        )
+    
+    try:
+        # Use user ID as state for CSRF protection
+        auth_url = get_authorization_url(state=current_user.id)
+        return {"authorization_url": auth_url}
+    except BitbucketOAuthError as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/bitbucket/callback")
+async def bitbucket_callback(
+    code: str = Query(...),
+    state: str = Query(None),
+    db: Session = Depends(get_db),
+):
+    """
+    Handle Bitbucket OAuth callback.
+    Stores tokens and redirects back to frontend.
+    """
+    try:
+        # Find user by state (user ID)
+        if not state:
+            raise HTTPException(status_code=400, detail="Missing state parameter")
+        
+        user = db.query(User).filter(User.id == state).first()
+        if not user:
+            raise HTTPException(status_code=400, detail="Invalid state - user not found")
+        
+        # Complete OAuth flow
+        account_id, username = await connect_bitbucket_account(db, user, code)
+        
+        # Redirect back to frontend settings with success
+        redirect_url = f"{FRONTEND_URL}/?bitbucket_connected=true&bitbucket_username={username}"
+        return RedirectResponse(url=redirect_url)
+        
+    except BitbucketOAuthError as e:
+        import logging
+        logging.error(f"Bitbucket OAuth error: {e}", exc_info=True)
+        from urllib.parse import quote
+        redirect_url = f"{FRONTEND_URL}/?bitbucket_error={quote(str(e))}"
+        return RedirectResponse(url=redirect_url)
+    except Exception as e:
+        import logging
+        logging.error(f"Bitbucket callback error: {e}", exc_info=True)
+        from urllib.parse import quote
+        redirect_url = f"{FRONTEND_URL}/?bitbucket_error={quote('Failed to connect Bitbucket account')}"
+        return RedirectResponse(url=redirect_url)
+
+
+@app.post("/api/bitbucket/disconnect")
+async def bitbucket_disconnect(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Disconnect Bitbucket account by clearing stored tokens.
+    """
+    if not current_user.is_bitbucket_connected:
+        raise HTTPException(status_code=400, detail="Bitbucket account not connected")
+    
+    clear_bitbucket_tokens(db, current_user)
+    return {"success": True, "message": "Bitbucket account disconnected"}
+
+
+@app.get("/api/bitbucket/status")
+async def bitbucket_status(
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Get the current Bitbucket connection status.
+    """
+    return {
+        "connected": current_user.is_bitbucket_connected,
+        "username": current_user.bitbucket_username,
+        "account_id": current_user.bitbucket_account_id,
+        "oauth_configured": is_bitbucket_oauth_configured(),
+    }
+
+
 # ============== QUICK REPLY ENDPOINTS ==============
 
 
@@ -357,6 +462,39 @@ async def apply_quick_reply(
     return {"success": True, "message": f"Quick reply '{quick_reply.label}' applied"}
 
 
+@app.post("/api/tasks/{task_id}/custom-reply")
+async def post_custom_reply(
+    task_id: str,
+    request: CustomReplyRequest,
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Post a custom reply to a comment without accepting or rejecting.
+    This allows replying to a comment while keeping the task in its current status.
+    """
+    # Get the task
+    task = db.query(Task).filter(Task.id == task_id, Task.user_id == current_user.id).first()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    
+    if not request.message or not request.message.strip():
+        raise HTTPException(status_code=400, detail="Message cannot be empty")
+    
+    # Post the custom reply in background (reply_only action keeps task in current status)
+    background_tasks.add_task(
+        process_quick_reply,
+        task_id,
+        request.message.strip(),
+        "reply_only",  # Don't resolve the comment
+    )
+    
+    await broadcast_update("task_updated", task.to_dict())
+    
+    return {"success": True, "message": "Custom reply sent"}
+
+
 # ============== UNDO ENDPOINT ==============
 
 
@@ -410,14 +548,35 @@ async def undo_task(
 
 @app.get("/api/tasks", response_model=TasksByColumn)
 async def get_tasks(
+    include_ignored: bool = False,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Get all tasks for the current user, organized by column/status."""
-    tasks = db.query(Task).filter(
+    """Get all tasks for the current user, organized by column/status.
+    
+    Args:
+        include_ignored: If True, include ignored tasks in the response
+    """
+    from sqlalchemy import or_
+    
+    # Base query: non-archived tasks
+    query = db.query(Task).filter(
         Task.user_id == current_user.id,
         Task.status != ModelTaskStatus.ARCHIVED.value,
-        Task.comment_resolved != True  # Exclude resolved comments
+    )
+    
+    # Filter out ignored tasks unless explicitly requested
+    if not include_ignored:
+        query = query.filter(Task.ignored != True)
+    
+    # Show all non-archived tasks, but:
+    # - For non-DONE tasks: exclude resolved comments (they're handled)
+    # - For DONE tasks: show even if resolved (retain until PR is merged)
+    tasks = query.filter(
+        or_(
+            Task.status == ModelTaskStatus.DONE.value,  # Always show DONE tasks
+            Task.comment_resolved != True  # For other statuses, exclude resolved
+        )
     ).all()
     
     result = {
@@ -669,6 +828,61 @@ async def archive_task(
     
     await broadcast_update("task_archived", {"id": task_id})
     return {"success": True, "message": f"Task {task_id} archived"}
+
+
+@app.post("/api/tasks/{task_id}/ignore")
+async def ignore_task(
+    task_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Mark a task as ignored (no action needed).
+    
+    Ignored tasks are hidden from the board but not deleted.
+    They can be viewed by passing include_ignored=true to GET /api/tasks.
+    """
+    task = db.query(Task).filter(Task.id == task_id, Task.user_id == current_user.id).first()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    
+    task.ignored = True
+    db.commit()
+    
+    await broadcast_update("task_ignored", {"id": task_id, "ignored": True})
+    return {"success": True, "message": f"Task {task_id} ignored"}
+
+
+@app.post("/api/tasks/{task_id}/unignore")
+async def unignore_task(
+    task_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Unignore a previously ignored task."""
+    task = db.query(Task).filter(Task.id == task_id, Task.user_id == current_user.id).first()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    
+    task.ignored = False
+    db.commit()
+    
+    await broadcast_update("task_unignored", {"id": task_id, "ignored": False})
+    return {"success": True, "message": f"Task {task_id} unignored"}
+
+
+@app.get("/api/tasks/ignored/count")
+async def get_ignored_count(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Get the count of ignored tasks for the current user."""
+    count = db.query(Task).filter(
+        Task.user_id == current_user.id,
+        Task.ignored == True,
+        Task.status != ModelTaskStatus.ARCHIVED.value,
+    ).count()
+    
+    return {"count": count}
 
 
 # ============== BUILDS & PR METADATA ENDPOINTS ==============
@@ -989,7 +1203,7 @@ async def bulk_action(
     """
     Perform bulk actions on multiple tasks.
     
-    Actions: accept, reject, move_to_comments, move_to_todo, archive
+    Actions: accept, reject, move_to_comments, move_to_todo, archive, ignore, unignore
     """
     task_ids = request.get("task_ids", [])
     action = request.get("action", "")
@@ -1053,6 +1267,16 @@ async def bulk_action(
                 
             elif action == "archive":
                 task.record_state_change(ModelTaskStatus.ARCHIVED.value, trigger="bulk_archive")
+                db.commit()
+                processed += 1
+                
+            elif action == "ignore":
+                task.ignored = True
+                db.commit()
+                processed += 1
+                
+            elif action == "unignore":
+                task.ignored = False
                 db.commit()
                 processed += 1
                 
@@ -1128,6 +1352,14 @@ async def cancel_task(
     if task.status != ModelTaskStatus.IN_PROGRESS.value:
         raise HTTPException(status_code=400, detail="Task is not in progress")
     
+    # Cleanup any task workspace that was created
+    if task.action_type == ModelActionType.ACCEPT.value:
+        try:
+            agent = AgentTrigger(user=current_user, db=db)
+            await agent.cleanup_task(task.repo_slug, task_id)
+        except Exception as e:
+            logging.warning(f"Failed to cleanup task workspace on cancel: {e}")
+    
     task.proposed_changes = None
     task.action_type = None
     task.record_state_change(ModelTaskStatus.TODO.value, trigger="cancel")
@@ -1150,6 +1382,9 @@ async def process_accept_task(task_id: str, custom_instructions: Optional[str] =
         if not task:
             return
         
+        # Get the user for per-user workspace support
+        user = db.query(User).filter(User.id == task.user_id).first() if task.user_id else None
+        
         # Progress callback to update task and broadcast
         async def update_progress(stage: str, percent: int):
             task.proposed_changes = {
@@ -1165,8 +1400,18 @@ async def process_accept_task(task_id: str, custom_instructions: Optional[str] =
                 "progress": percent,
             })
         
-        # Trigger Cursor Agent to fix the code
-        agent = AgentTrigger()
+        # Log callback to stream agent output in real-time
+        async def stream_log(line: str, stream_type: str):
+            """Broadcast agent log lines for real-time monitoring."""
+            await broadcast_update("task_log", {
+                "id": task_id,
+                "line": line,
+                "stream_type": stream_type,  # "stdout" or "stderr"
+            })
+        
+        # Trigger Cursor Agent to fix the code (pass user and db for per-user workspace)
+        # Use task_id to create an isolated clean clone workspace
+        agent = AgentTrigger(user=user, db=db)
         result = await agent.fix_code(
             repo_slug=task.repo_slug,
             pr_id=task.pr_id,
@@ -1176,6 +1421,8 @@ async def process_accept_task(task_id: str, custom_instructions: Optional[str] =
             line_number=task.line_number,
             custom_instructions=custom_instructions,
             progress_callback=update_progress,
+            task_id=task_id,  # Use task ID for clean isolated workspace
+            log_callback=stream_log,  # Stream agent output for monitoring
         )
         
         # Update task with proposed changes
@@ -1186,13 +1433,20 @@ async def process_accept_task(task_id: str, custom_instructions: Optional[str] =
         await broadcast_update("task_updated", task.to_dict())
         
     except Exception as e:
-        # On failure, move back to todo with error
+        # On failure, move back to todo with error and cleanup workspace
         task = db.query(Task).filter(Task.id == task_id).first()
         if task:
             task.record_state_change(ModelTaskStatus.TODO.value, trigger="agent_error")
             task.proposed_changes = {"error": str(e)}
             db.commit()
             await broadcast_update("task_error", {"id": task_id, "error": str(e)})
+            
+            # Cleanup any task workspace that was created
+            try:
+                if user:
+                    await agent.cleanup_task(task.repo_slug, task_id)
+            except Exception as cleanup_error:
+                logging.warning(f"Failed to cleanup task workspace after error: {cleanup_error}")
     finally:
         db.close()
 
@@ -1206,6 +1460,9 @@ async def process_reject_task(task_id: str, reason: Optional[str] = None):
         task = db.query(Task).filter(Task.id == task_id).first()
         if not task:
             return
+        
+        # Get the user for per-user support
+        user = db.query(User).filter(User.id == task.user_id).first() if task.user_id else None
         
         # Progress callback to update task and broadcast
         async def update_progress(stage: str, percent: int):
@@ -1222,8 +1479,8 @@ async def process_reject_task(task_id: str, reason: Optional[str] = None):
                 "progress": percent,
             })
         
-        # Trigger Cursor Agent to draft rejection
-        agent = AgentTrigger()
+        # Trigger Cursor Agent to draft rejection (pass user and db for per-user support)
+        agent = AgentTrigger(user=user, db=db)
         result = await agent.draft_rejection(
             repo_slug=task.repo_slug,
             pr_id=task.pr_id,
@@ -1264,16 +1521,22 @@ async def process_approve_task(task_id: str, commit_message: Optional[str] = Non
         if not task:
             return
         
-        agent = AgentTrigger()
+        # Get the user for per-user workspace support
+        user = db.query(User).filter(User.id == task.user_id).first() if task.user_id else None
+        
+        # Pass user and db for per-user workspace support
+        agent = AgentTrigger(user=user, db=db)
         
         if task.action_type == ModelActionType.ACCEPT.value:
-            # Step 1: Commit and push the changes
+            # Step 1: Commit and push the changes from the clean task workspace
             result = await agent.commit_and_push(
                 repo_slug=task.repo_slug,
                 pr_id=task.pr_id,
                 comment_id=task.comment_id,
                 proposed_changes=task.proposed_changes,
                 commit_message=commit_message,
+                task_id=task_id,  # Use task ID to find the isolated workspace
+                branch=task.pr_branch,  # Fallback branch from task metadata
             )
             
             if result.get("error"):
@@ -1335,6 +1598,13 @@ async def process_approve_task(task_id: str, commit_message: Optional[str] = Non
             }
             db.commit()
             await broadcast_update("task_error", {"id": task_id, "error": str(e)})
+            
+            # Cleanup task workspace on error (if it exists)
+            try:
+                if user and task.action_type == ModelActionType.ACCEPT.value:
+                    await agent.cleanup_task(task.repo_slug, task_id)
+            except Exception as cleanup_error:
+                logger.warning(f"Failed to cleanup task workspace after approval error: {cleanup_error}")
     finally:
         db.close()
 
@@ -1352,8 +1622,19 @@ async def process_quick_reply(task_id: str, message: str, action: str):
         if not task:
             return
         
+        # Get the user for per-user Bitbucket access
+        user = db.query(User).filter(User.id == task.user_id).first() if task.user_id else None
+        
         from services.bitbucket_sync import BitbucketSyncService
-        bitbucket = BitbucketSyncService()
+        bitbucket = BitbucketSyncService(user=user, db=db)
+        
+        # Helper to append reply to comment_content
+        def append_reply_to_content(reply_message: str):
+            """Append the new reply to the task's comment_content."""
+            author_name = user.name if user else "You"
+            # Format the reply in the same format as Bitbucket conversation threads
+            new_reply = f"\n\n---\n\n**{author_name}** (Reply):\n{reply_message}"
+            task.comment_content = (task.comment_content or "") + new_reply
         
         if action == "reply_and_resolve":
             # Post reply and resolve
@@ -1366,6 +1647,7 @@ async def process_quick_reply(task_id: str, message: str, action: str):
             )
             
             if result.get("success") or result.get("partial_success"):
+                append_reply_to_content(message)
                 task.record_state_change(ModelTaskStatus.DONE.value, trigger="quick_reply")
                 logger.info(f"Quick reply posted and resolved for task {task_id}")
             else:
@@ -1383,6 +1665,7 @@ async def process_quick_reply(task_id: str, message: str, action: str):
             )
             
             if "error" not in result:
+                append_reply_to_content(message)
                 logger.info(f"Quick reply posted for task {task_id}")
                 # Task stays in current status
             else:
@@ -1433,7 +1716,12 @@ async def sync_bitbucket_comments(user_id: Optional[str] = None):
     
     try:
         logger.info(f"Starting unified Bitbucket sync for user {user_id}...")
-        sync_service = BitbucketSyncService()
+        
+        # Get user for per-user Bitbucket access
+        user = db.query(User).filter(User.id == user_id).first() if user_id else None
+        
+        # Use per-user BitbucketSyncService if user is connected
+        sync_service = BitbucketSyncService(user=user, db=db)
         
         # Use unified sync to fetch everything in one pass
         sync_result = await sync_service.full_sync()
@@ -1465,17 +1753,81 @@ async def sync_bitbucket_comments(user_id: Optional[str] = None):
             if not existing:
                 # Add user_id to new tasks
                 task_data["user_id"] = user_id
+                
+                # Convert Bitbucket's created_on to created_at
+                if "created_on" in task_data:
+                    bitbucket_timestamp = task_data.pop("created_on")
+                    if bitbucket_timestamp:
+                        # Parse ISO format timestamp from Bitbucket (e.g., "2024-01-15T10:30:00.000000+00:00")
+                        try:
+                            parsed_dt = datetime.fromisoformat(bitbucket_timestamp.replace("Z", "+00:00"))
+                            # Store as naive datetime (strip timezone for SQLite compatibility)
+                            task_data["created_at"] = parsed_dt.replace(tzinfo=None)
+                        except (ValueError, AttributeError):
+                            pass  # Let the database set the default if parsing fails
+                
                 task = Task(**task_data)
                 db.add(task)
                 created_count += 1
                 logger.info(f"Created new task: {task_data['id']} - {task_data['comment_author']} for user {user_id}")
             else:
+                # IMPORTANT: Preserve the existing task's status - never reset to "todo"
+                # Tasks that have progressed (in_progress, review, done) should keep their status
+                # We only update content-related fields, never status
+                current_status = existing.status
+                
                 # Check if comment content changed (reviewer edited their comment)
-                if existing.comment_content != task_data["comment_content"]:
-                    existing.comment_content = task_data["comment_content"]
+                content_changed = existing.comment_content != task_data["comment_content"]
+                # Also update code_context if it wasn't previously set or has changed
+                code_context_changed = (
+                    task_data.get("code_context") and 
+                    existing.code_context != task_data.get("code_context")
+                )
+                
+                # If the comment is unresolved in Bitbucket but marked resolved in DB, reset it
+                # This handles the case where a reviewer un-resolves a comment
+                comment_resolved_reset = False
+                if existing.comment_resolved and task_data["id"] in new_task_lookup:
+                    # The comment is in the unresolved list from Bitbucket, so it's not resolved
+                    existing.comment_resolved = False
+                    comment_resolved_reset = True
+                    logger.info(f"Reset comment_resolved to False for task: {task_data['id']} (comment was un-resolved in Bitbucket)")
+                
+                # Fix created_at if it was set to sync time instead of Bitbucket comment time
+                created_at_fixed = False
+                if "created_on" in task_data:
+                    bitbucket_timestamp = task_data.get("created_on")
+                    if bitbucket_timestamp:
+                        try:
+                            bitbucket_created = datetime.fromisoformat(bitbucket_timestamp.replace("Z", "+00:00"))
+                            # Convert to naive datetime for comparison (strip timezone info)
+                            bitbucket_created_naive = bitbucket_created.replace(tzinfo=None)
+                            # Update if the existing created_at is significantly different (more than 1 minute)
+                            if existing.created_at and abs((existing.created_at - bitbucket_created_naive).total_seconds()) > 60:
+                                existing.created_at = bitbucket_created_naive
+                                created_at_fixed = True
+                        except (ValueError, AttributeError):
+                            pass
+                
+                if content_changed or code_context_changed or created_at_fixed or comment_resolved_reset:
+                    if content_changed:
+                        existing.comment_content = task_data["comment_content"]
+                    if code_context_changed:
+                        existing.code_context = task_data.get("code_context")
                     existing.updated_at = datetime.now()
                     updated_count += 1
-                    logger.info(f"Updated task content: {task_data['id']}")
+                    
+                    # Verify status was not accidentally changed
+                    if existing.status != current_status:
+                        logger.error(f"BUG DETECTED: Task {task_data['id']} status changed from {current_status} to {existing.status} during sync! Restoring...")
+                        existing.status = current_status
+                    
+                    if created_at_fixed:
+                        logger.info(f"Fixed created_at for task: {task_data['id']}")
+                    elif comment_resolved_reset:
+                        pass  # Already logged above
+                    else:
+                        logger.info(f"Updated task content: {task_data['id']} (status preserved: {current_status})")
                     await broadcast_update("task_updated", existing.to_dict())
                 skipped_count += 1
         
@@ -1494,9 +1846,9 @@ async def sync_bitbucket_comments(user_id: Optional[str] = None):
                     logger.info(f"Marked task as resolved: {task.id}")
         
         # Auto-archive tasks for PRs that are no longer open (merged/closed)
+        # This includes DONE tasks - they should be archived when PR is merged
         orphan_tasks = db.query(Task).filter(
             Task.status != ModelTaskStatus.ARCHIVED.value,
-            Task.status != ModelTaskStatus.DONE.value,
         ).all()
         
         for task in orphan_tasks:
@@ -1523,7 +1875,12 @@ async def sync_bitbucket_comments(user_id: Optional[str] = None):
         
         db.commit()
         
+        # Count inline comments for stats
+        inline_count = sum(1 for t in new_tasks if t.get("file_path"))
+        with_context_count = sum(1 for t in new_tasks if t.get("code_context"))
+        
         logger.info(f"Sync complete: {created_count} new, {updated_count} updated, {skipped_count} unchanged, {resolved_count} resolved, {archived_count} archived (PR closed), {cleanup_count} cleaned up")
+        logger.info(f"Code context: {inline_count} inline comments, {with_context_count} with code context fetched")
         
         # Update scheduler's last sync time
         sync_scheduler.update_last_sync()

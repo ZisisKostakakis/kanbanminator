@@ -38,12 +38,32 @@ class User(Base):
     picture = Column(String, nullable=True)
     bitbucket_author_filter = Column(String, nullable=True)  # Per-user PR author filter
     
+    # Bitbucket OAuth tokens (encrypted)
+    bitbucket_access_token = Column(Text, nullable=True)  # Encrypted access token
+    bitbucket_refresh_token = Column(Text, nullable=True)  # Encrypted refresh token
+    bitbucket_token_expires_at = Column(DateTime, nullable=True)  # Token expiration time
+    bitbucket_account_id = Column(String, nullable=True)  # Bitbucket account UUID
+    bitbucket_username = Column(String, nullable=True)  # Bitbucket display name
+    
     created_at = Column(DateTime, server_default=func.now())
     last_login = Column(DateTime, server_default=func.now(), onupdate=func.now())
     
     # Relationships
     tasks = relationship("Task", back_populates="user")
     quick_replies = relationship("QuickReply", back_populates="user", cascade="all, delete-orphan")
+    
+    @property
+    def is_bitbucket_connected(self) -> bool:
+        """Check if the user has connected their Bitbucket account."""
+        return bool(self.bitbucket_access_token)
+    
+    @property
+    def is_bitbucket_token_expired(self) -> bool:
+        """Check if the Bitbucket access token has expired."""
+        if not self.bitbucket_token_expires_at:
+            return True
+        from datetime import datetime
+        return datetime.utcnow() >= self.bitbucket_token_expires_at
     
     def to_dict(self) -> dict:
         """Convert to dictionary for API responses."""
@@ -53,6 +73,8 @@ class User(Base):
             "name": self.name,
             "picture": self.picture,
             "bitbucket_author_filter": self.bitbucket_author_filter,
+            "bitbucket_connected": self.is_bitbucket_connected,
+            "bitbucket_username": self.bitbucket_username,
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "last_login": self.last_login.isoformat() if self.last_login else None,
         }
@@ -118,10 +140,12 @@ class Task(Base):
     # Inline comment location (if applicable)
     file_path = Column(String, nullable=True)
     line_number = Column(Integer, nullable=True)
+    code_context = Column(Text, nullable=True)  # Code snippet the comment is attached to
     
     # Task state
     status = Column(String, default=TaskStatus.TODO.value)
     action_type = Column(String, nullable=True)  # accept or reject
+    ignored = Column(Boolean, default=False)  # True if user marked as "no action needed"
     
     # State history as JSON array: [{state, from_state, timestamp, trigger}]
     state_history = Column(JSON, default=list)
@@ -173,8 +197,10 @@ class Task(Base):
             "comment_resolved": self.comment_resolved or False,
             "file_path": self.file_path,
             "line_number": self.line_number,
+            "code_context": self.code_context,
             "status": self.status,
             "action_type": self.action_type,
+            "ignored": self.ignored or False,
             "state_history": self.state_history or [],
             "proposed_changes": self.proposed_changes,
             "commit_hash": self.commit_hash,
