@@ -11,7 +11,7 @@ import { ChainGraphView } from './ChainGraphView';
 import { ConflictEditor } from './ConflictEditor';
 import { useApp } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
-import type { PullRequest, PRChain, RebaseResult, SyncLogEntry, SyncOperationState } from '../types';
+import type { PullRequest, PRChain, RebaseResult, SyncLogEntry, SyncOperationState, Build } from '../types';
 
 // ==================== Exported for use in KanbanBoard ====================
 
@@ -104,6 +104,7 @@ function groupPRsIntoChains(prs: PullRequest[]): { chains: PRChain[]; standalone
 
 interface PRCardProps {
   pr: PullRequest;
+  builds?: Build[];
   onRebase: (pr: PullRequest) => void;
   onSyncMain: (pr: PullRequest) => void;
   onSquash: (pr: PullRequest) => void;
@@ -114,7 +115,70 @@ interface PRCardProps {
   onViewSyncLogs?: () => void;
 }
 
-function PRCard({ pr, onRebase, onSyncMain, onSquash, isLoading, isChained, chainDepth = 0, syncOperation, onViewSyncLogs }: PRCardProps) {
+// Build status icon component
+function BuildStatusIcon({ state }: { state: Build['state'] }) {
+  switch (state) {
+    case 'SUCCESSFUL':
+      return (
+        <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" style={{ color: '#34d399' }}>
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+        </svg>
+      );
+    case 'FAILED':
+      return (
+        <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" style={{ color: '#f87171' }}>
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M6 18L18 6M6 6l12 12" />
+        </svg>
+      );
+    case 'INPROGRESS':
+      return (
+        <svg className="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor" style={{ color: '#60a5fa' }}>
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+        </svg>
+      );
+    case 'STOPPED':
+    default:
+      return (
+        <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" style={{ color: 'var(--text-muted)' }}>
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 10a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1h-4a1 1 0 01-1-1v-4z" />
+        </svg>
+      );
+  }
+}
+
+// Get build status styling
+function getBuildStatusStyle(state: Build['state']): { bg: string; text: string; border: string } {
+  switch (state) {
+    case 'SUCCESSFUL':
+      return {
+        bg: 'rgba(16, 185, 129, 0.15)',
+        text: '#34d399',
+        border: 'rgba(16, 185, 129, 0.3)',
+      };
+    case 'FAILED':
+      return {
+        bg: 'rgba(239, 68, 68, 0.15)',
+        text: '#f87171',
+        border: 'rgba(239, 68, 68, 0.3)',
+      };
+    case 'INPROGRESS':
+      return {
+        bg: 'rgba(59, 130, 246, 0.15)',
+        text: '#60a5fa',
+        border: 'rgba(59, 130, 246, 0.3)',
+      };
+    case 'STOPPED':
+    default:
+      return {
+        bg: 'rgba(156, 163, 175, 0.15)',
+        text: 'var(--text-muted)',
+        border: 'rgba(156, 163, 175, 0.3)',
+      };
+  }
+}
+
+function PRCard({ pr, builds, onRebase, onSyncMain, onSquash, isLoading, isChained, chainDepth = 0, syncOperation, onViewSyncLogs }: PRCardProps) {
   const isSyncing = syncOperation && syncOperation.prId === pr.id && syncOperation.repoSlug === pr.repo_slug && 
     (syncOperation.status === 'starting' || syncOperation.status === 'in_progress');
   const needsRebase = pr.rebase_status.needs_rebase;
@@ -300,6 +364,39 @@ function PRCard({ pr, onRebase, onSyncMain, onSquash, isLoading, isChained, chai
             )}
           </div>
           
+          {/* Build/Pipeline Status */}
+          {builds && builds.length > 0 && (
+            <div className="flex items-center gap-2 mt-3 flex-wrap">
+              <span className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>Pipelines:</span>
+              {builds.map((build, index) => {
+                const style = getBuildStatusStyle(build.state);
+                return (
+                  <a
+                    key={build.key || index}
+                    href={build.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold transition-all hover:scale-105 hover:shadow-lg"
+                    style={{
+                      background: style.bg,
+                      color: style.text,
+                      border: `1px solid ${style.border}`,
+                      textDecoration: 'none',
+                      boxShadow: `0 2px 8px ${style.border}`,
+                    }}
+                    title={build.description || `${build.name} - Click to open in Jenkins`}
+                  >
+                    <BuildStatusIcon state={build.state} />
+                    <span>{build.name}</span>
+                    <svg className="w-3 h-3 opacity-70" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+                    </svg>
+                  </a>
+                );
+              })}
+            </div>
+          )}
+          
           {/* Sync Progress Indicator */}
           {isSyncing && syncOperation && (
             <div 
@@ -430,6 +527,7 @@ function PRCard({ pr, onRebase, onSyncMain, onSquash, isLoading, isChained, chai
 
 interface ChainCardProps {
   chain: PRChain;
+  buildsByPR?: Record<string, Build[]>;
   onCascadeRebase: (chain: PRChain) => void;
   onRebase: (pr: PullRequest) => void;
   onSyncMain: (pr: PullRequest) => void;
@@ -439,7 +537,7 @@ interface ChainCardProps {
   onViewSyncLogs?: () => void;
 }
 
-function ChainCard({ chain, onCascadeRebase, onRebase, onSyncMain, onSquash, isLoading, syncOperation, onViewSyncLogs }: ChainCardProps) {
+function ChainCard({ chain, buildsByPR, onCascadeRebase, onRebase, onSyncMain, onSquash, isLoading, syncOperation, onViewSyncLogs }: ChainCardProps) {
   const [isExpanded, setIsExpanded] = useState(true);
   const [showGraph, setShowGraph] = useState(false);
   
@@ -567,20 +665,24 @@ function ChainCard({ chain, onCascadeRebase, onRebase, onSyncMain, onSquash, isL
       {/* Chain PRs */}
       {isExpanded && (
         <div className="p-4 space-y-3">
-          {chain.prs.map((pr, index) => (
-            <PRCard
-              key={pr.id}
-              pr={pr}
-              onRebase={onRebase}
-              onSyncMain={onSyncMain}
-              onSquash={onSquash}
-              isLoading={isLoading}
-              syncOperation={syncOperation}
-              onViewSyncLogs={onViewSyncLogs}
-              isChained
-              chainDepth={index}
-            />
-          ))}
+          {chain.prs.map((pr, index) => {
+            const prKey = `${pr.repo_slug}_${pr.id}`;
+            return (
+              <PRCard
+                key={pr.id}
+                pr={pr}
+                builds={buildsByPR?.[prKey]}
+                onRebase={onRebase}
+                onSyncMain={onSyncMain}
+                onSquash={onSquash}
+                isLoading={isLoading}
+                syncOperation={syncOperation}
+                onViewSyncLogs={onViewSyncLogs}
+                isChained
+                chainDepth={index}
+              />
+            );
+          })}
         </div>
       )}
     </div>
@@ -591,6 +693,7 @@ export function PRRebasePage({ embedded = false, onNavigateBack }: PRManagerCont
   // Use cached PR data from context
   const { 
     prData, 
+    prBuilds,
     prDataLoading, 
     prDataError, 
     prLastSyncTime, 
@@ -889,6 +992,23 @@ export function PRRebasePage({ embedded = false, onNavigateBack }: PRManagerCont
   };
 
   const { chains, standalone } = groupPRsIntoChains(prs);
+  
+  // Calculate pipeline stats
+  const pipelineStats = {
+    total: 0,
+    successful: 0,
+    failed: 0,
+    inProgress: 0,
+  };
+  
+  Object.values(prBuilds).forEach(builds => {
+    builds.forEach(build => {
+      pipelineStats.total++;
+      if (build.state === 'SUCCESSFUL') pipelineStats.successful++;
+      else if (build.state === 'FAILED') pipelineStats.failed++;
+      else if (build.state === 'INPROGRESS') pipelineStats.inProgress++;
+    });
+  });
 
   // For embedded mode (tab), render without the page wrapper and header
   if (embedded) {
@@ -938,7 +1058,7 @@ export function PRRebasePage({ embedded = false, onNavigateBack }: PRManagerCont
           ) : (
             <div className="space-y-6">
               {/* Summary stats */}
-              <div className="grid grid-cols-4 gap-4">
+              <div className="grid grid-cols-5 gap-4">
                 <div 
                   className="rounded-lg p-4"
                   style={{
@@ -979,6 +1099,48 @@ export function PRRebasePage({ embedded = false, onNavigateBack }: PRManagerCont
                   <div className="text-2xl font-bold" style={{ color: '#a78bfa' }}>{chains.length}</div>
                   <div className="text-sm" style={{ color: 'var(--text-muted)' }}>PR Chains</div>
                 </div>
+                <div 
+                  className="rounded-lg p-4"
+                  style={{
+                    background: 'var(--bg-tertiary)',
+                    border: pipelineStats.failed > 0 
+                      ? '1px solid rgba(239, 68, 68, 0.3)' 
+                      : pipelineStats.inProgress > 0
+                      ? '1px solid rgba(59, 130, 246, 0.3)'
+                      : '1px solid rgba(16, 185, 129, 0.2)',
+                  }}
+                >
+                  <div className="flex items-center gap-2">
+                    <div 
+                      className="text-2xl font-bold" 
+                      style={{ 
+                        color: pipelineStats.failed > 0 
+                          ? '#f87171' 
+                          : pipelineStats.inProgress > 0
+                          ? '#60a5fa'
+                          : '#34d399'
+                      }}
+                    >
+                      {pipelineStats.failed > 0 
+                        ? pipelineStats.failed 
+                        : pipelineStats.inProgress > 0 
+                        ? pipelineStats.inProgress 
+                        : pipelineStats.successful}
+                    </div>
+                    {pipelineStats.total > 0 && (
+                      <span className="text-xs" style={{ color: 'var(--text-muted)' }}>/{pipelineStats.total}</span>
+                    )}
+                  </div>
+                  <div className="text-sm" style={{ color: 'var(--text-muted)' }}>
+                    {pipelineStats.failed > 0 
+                      ? 'Failed Pipelines' 
+                      : pipelineStats.inProgress > 0 
+                      ? 'Running Pipelines' 
+                      : pipelineStats.total > 0 
+                      ? 'Pipelines Passing'
+                      : 'No Pipelines'}
+                  </div>
+                </div>
               </div>
 
               {/* PR Chains */}
@@ -990,6 +1152,7 @@ export function PRRebasePage({ embedded = false, onNavigateBack }: PRManagerCont
                       <ChainCard
                         key={chain.id}
                         chain={chain}
+                        buildsByPR={prBuilds}
                         onCascadeRebase={handleCascadeRebase}
                         onRebase={handleRebase}
                         onSyncMain={handleSyncMain}
@@ -1010,18 +1173,22 @@ export function PRRebasePage({ embedded = false, onNavigateBack }: PRManagerCont
                     {chains.length > 0 ? 'Standalone PRs' : 'Pull Requests'}
                   </h2>
                   <div className="space-y-3">
-                    {standalone.map(pr => (
-                      <PRCard
-                        key={pr.id}
-                        pr={pr}
-                        onRebase={handleRebase}
-                        onSyncMain={handleSyncMain}
-                        onSquash={handleSquash}
-                        isLoading={actionLoading}
-                        syncOperation={syncOperation}
-                        onViewSyncLogs={handleViewSyncLogs}
-                      />
-                    ))}
+                    {standalone.map(pr => {
+                      const prKey = `${pr.repo_slug}_${pr.id}`;
+                      return (
+                        <PRCard
+                          key={pr.id}
+                          pr={pr}
+                          builds={prBuilds[prKey]}
+                          onRebase={handleRebase}
+                          onSyncMain={handleSyncMain}
+                          onSquash={handleSquash}
+                          isLoading={actionLoading}
+                          syncOperation={syncOperation}
+                          onViewSyncLogs={handleViewSyncLogs}
+                        />
+                      );
+                    })}
                   </div>
                 </section>
               )}
@@ -1345,7 +1512,7 @@ export function PRRebasePage({ embedded = false, onNavigateBack }: PRManagerCont
         ) : (
           <div className="space-y-6">
             {/* Summary stats */}
-            <div className="grid grid-cols-4 gap-4">
+            <div className="grid grid-cols-5 gap-4">
               <div 
                 className="rounded-lg p-4"
                 style={{
@@ -1386,6 +1553,48 @@ export function PRRebasePage({ embedded = false, onNavigateBack }: PRManagerCont
                 <div className="text-2xl font-bold" style={{ color: '#a78bfa' }}>{chains.length}</div>
                 <div className="text-sm" style={{ color: 'var(--text-muted)' }}>PR Chains</div>
               </div>
+              <div 
+                className="rounded-lg p-4"
+                style={{
+                  background: 'var(--bg-tertiary)',
+                  border: pipelineStats.failed > 0 
+                    ? '1px solid rgba(239, 68, 68, 0.3)' 
+                    : pipelineStats.inProgress > 0
+                    ? '1px solid rgba(59, 130, 246, 0.3)'
+                    : '1px solid rgba(16, 185, 129, 0.2)',
+                }}
+              >
+                <div className="flex items-center gap-2">
+                  <div 
+                    className="text-2xl font-bold" 
+                    style={{ 
+                      color: pipelineStats.failed > 0 
+                        ? '#f87171' 
+                        : pipelineStats.inProgress > 0
+                        ? '#60a5fa'
+                        : '#34d399'
+                    }}
+                  >
+                    {pipelineStats.failed > 0 
+                      ? pipelineStats.failed 
+                      : pipelineStats.inProgress > 0 
+                      ? pipelineStats.inProgress 
+                      : pipelineStats.successful}
+                  </div>
+                  {pipelineStats.total > 0 && (
+                    <span className="text-xs" style={{ color: 'var(--text-muted)' }}>/{pipelineStats.total}</span>
+                  )}
+                </div>
+                <div className="text-sm" style={{ color: 'var(--text-muted)' }}>
+                  {pipelineStats.failed > 0 
+                    ? 'Failed Pipelines' 
+                    : pipelineStats.inProgress > 0 
+                    ? 'Running Pipelines' 
+                    : pipelineStats.total > 0 
+                    ? 'Pipelines Passing'
+                    : 'No Pipelines'}
+                </div>
+              </div>
             </div>
 
             {/* PR Chains */}
@@ -1397,6 +1606,7 @@ export function PRRebasePage({ embedded = false, onNavigateBack }: PRManagerCont
                     <ChainCard
                       key={chain.id}
                       chain={chain}
+                      buildsByPR={prBuilds}
                       onCascadeRebase={handleCascadeRebase}
                       onRebase={handleRebase}
                       onSyncMain={handleSyncMain}
@@ -1417,18 +1627,22 @@ export function PRRebasePage({ embedded = false, onNavigateBack }: PRManagerCont
                   {chains.length > 0 ? 'Standalone PRs' : 'Pull Requests'}
                 </h2>
                 <div className="space-y-3">
-                  {standalone.map(pr => (
-                    <PRCard
-                      key={pr.id}
-                      pr={pr}
-                      onRebase={handleRebase}
-                      onSyncMain={handleSyncMain}
-                      onSquash={handleSquash}
-                      isLoading={actionLoading}
-                      syncOperation={syncOperation}
-                      onViewSyncLogs={handleViewSyncLogs}
-                    />
-                  ))}
+                  {standalone.map(pr => {
+                    const prKey = `${pr.repo_slug}_${pr.id}`;
+                    return (
+                      <PRCard
+                        key={pr.id}
+                        pr={pr}
+                        builds={prBuilds[prKey]}
+                        onRebase={handleRebase}
+                        onSyncMain={handleSyncMain}
+                        onSquash={handleSquash}
+                        isLoading={actionLoading}
+                        syncOperation={syncOperation}
+                        onViewSyncLogs={handleViewSyncLogs}
+                      />
+                    );
+                  })}
                 </div>
               </section>
             )}

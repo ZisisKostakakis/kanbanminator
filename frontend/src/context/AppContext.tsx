@@ -1,7 +1,7 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from 'react';
-import { fetchSettings, updateSettings as apiUpdateSettings, fetchSyncStatus, fetchIgnoredCount, fetchPullRequests, createWebSocket } from '../api';
+import { fetchSettings, updateSettings as apiUpdateSettings, fetchSyncStatus, fetchIgnoredCount, fetchPullRequests, fetchBuilds, createWebSocket } from '../api';
 import { useAuth } from './AuthContext';
-import type { AppSettings, SyncStatus, PullRequest } from '../types';
+import type { AppSettings, SyncStatus, PullRequest, BuildsByPR } from '../types';
 
 // Default settings
 const DEFAULT_SETTINGS: AppSettings = {
@@ -25,6 +25,7 @@ interface AppContextType {
   
   // PR Rebase data (persisted between page navigations)
   prData: PullRequest[];
+  prBuilds: BuildsByPR;
   prDataLoading: boolean;
   prDataError: string | null;
   prLastSyncTime: Date | null;
@@ -116,6 +117,7 @@ export function AppProvider({ children }: AppProviderProps) {
   
   // PR Rebase data (persisted between page navigations)
   const [prData, setPRData] = useState<PullRequest[]>([]);
+  const [prBuilds, setPRBuilds] = useState<BuildsByPR>({});
   const [prDataLoading, setPRDataLoading] = useState(false);
   const [prDataError, setPRDataError] = useState<string | null>(null);
   const [prLastSyncTime, setPRLastSyncTime] = useState<Date | null>(null);
@@ -205,8 +207,13 @@ export function AppProvider({ children }: AppProviderProps) {
     try {
       setPRDataLoading(true);
       setPRDataError(null);
-      const data = await fetchPullRequests();
-      setPRData(data);
+      // Fetch PRs and builds in parallel
+      const [prDataResult, buildsResult] = await Promise.all([
+        fetchPullRequests(),
+        fetchBuilds().catch(() => ({})), // Don't fail if builds fetch fails
+      ]);
+      setPRData(prDataResult);
+      setPRBuilds(buildsResult);
       setPRLastSyncTime(new Date());
       prDataInitialized.current = true;
     } catch (err) {
@@ -316,6 +323,7 @@ export function AppProvider({ children }: AppProviderProps) {
     syncStatus,
     refreshSyncStatus,
     prData,
+    prBuilds,
     prDataLoading,
     prDataError,
     prLastSyncTime,
