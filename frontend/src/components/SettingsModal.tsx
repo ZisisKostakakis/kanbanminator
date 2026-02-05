@@ -45,6 +45,7 @@ export function SettingsModal() {
   // Local state for editing
   const [syncEnabled, setSyncEnabled] = useState(settings.sync_enabled);
   const [syncInterval, setSyncInterval] = useState(settings.sync_interval_minutes);
+  const [statusPollInterval, setStatusPollInterval] = useState(settings.status_poll_interval_seconds);
   const [selectedRepos, setSelectedRepos] = useState<string[]>(settings.repositories);
   
   // Quick replies state
@@ -69,6 +70,7 @@ export function SettingsModal() {
       loadBitbucketStatus();
       setSyncEnabled(settings.sync_enabled);
       setSyncInterval(settings.sync_interval_minutes);
+      setStatusPollInterval(settings.status_poll_interval_seconds);
       setSelectedRepos(settings.repositories);
       setNotificationsEnabled(settings.notifications_enabled);
       setNotificationPermission(getNotificationPermission());
@@ -218,6 +220,7 @@ export function SettingsModal() {
       await updateSettings({
         sync_enabled: syncEnabled,
         sync_interval_minutes: syncInterval,
+        status_poll_interval_seconds: statusPollInterval,
       });
       await refreshSyncStatus();
     } catch (e) {
@@ -303,7 +306,7 @@ export function SettingsModal() {
       onClick={() => setSettingsOpen(false)}
     >
       <div
-        className="w-full max-w-2xl max-h-[85vh] overflow-hidden flex flex-col rounded-2xl animate-fadeIn"
+        className="w-full max-w-2xl h-[85vh] min-h-[520px] overflow-hidden flex flex-col rounded-2xl animate-fadeIn"
         style={{ 
           background: 'var(--bg-secondary)',
           border: '1px solid var(--border-default)',
@@ -420,6 +423,34 @@ export function SettingsModal() {
                         </div>
                       </div>
                       
+                      {/* Status update interval */}
+                      <div className="p-4 rounded-lg" style={{ background: 'var(--bg-tertiary)' }}>
+                        <div className="text-sm font-medium mb-2" style={{ color: 'var(--text-primary)' }}>
+                          Status update interval
+                        </div>
+                        <div className="text-xs mb-3" style={{ color: 'var(--text-muted)' }}>
+                          How often to check for status updates (builds, conflicts, up-to-date status)
+                        </div>
+                        <div className="flex gap-2 flex-wrap">
+                          {[15, 30, 60, 120, 300].map((seconds) => (
+                            <button
+                              key={seconds}
+                              onClick={() => setStatusPollInterval(seconds)}
+                              className="px-4 py-2 text-sm font-medium rounded-lg transition-all"
+                              style={{
+                                background: statusPollInterval === seconds 
+                                  ? 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)'
+                                  : 'var(--bg-elevated)',
+                                color: statusPollInterval === seconds ? 'white' : 'var(--text-secondary)',
+                                border: `1px solid ${statusPollInterval === seconds ? 'transparent' : 'var(--border-default)'}`,
+                              }}
+                            >
+                              {seconds < 60 ? `${seconds}s` : `${seconds / 60}m`}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      
                       {/* Current status */}
                       {syncStatus && (
                         <div className="mt-4 p-4 rounded-lg" style={{ background: 'var(--bg-tertiary)' }}>
@@ -461,8 +492,13 @@ export function SettingsModal() {
                       <h3 className="text-sm font-semibold mb-2" style={{ color: 'var(--text-primary)' }}>
                         Monitored Repositories
                       </h3>
-                      <p className="text-xs mb-4" style={{ color: 'var(--text-muted)' }}>
+                      <p className="text-xs mb-2" style={{ color: 'var(--text-muted)' }}>
                         Select which repositories to sync. Leave empty to use all available.
+                      </p>
+                      <p className="text-xs mb-4" style={{ color: 'var(--text-muted)' }}>
+                        <span className="inline-block w-2 h-2 rounded-full align-middle mr-1" style={{ background: '#34d399' }} /> = connected
+                        {' · '}
+                        <span className="inline-block w-2 h-2 rounded-full align-middle mr-1" style={{ background: '#f87171' }} /> = disconnected
                       </p>
                       
                       <div className="space-y-2">
@@ -488,18 +524,16 @@ export function SettingsModal() {
                               <div className="flex items-center gap-2">
                                 {status && (
                                   <>
-                                    <span 
+                                    <span
                                       className="w-2 h-2 rounded-full"
                                       style={{
                                         background: status.connected ? '#34d399' : '#f87171',
                                         boxShadow: status.connected ? '0 0 6px rgba(52, 211, 153, 0.5)' : '0 0 6px rgba(248, 113, 113, 0.5)',
                                       }}
                                     />
-                                    {status.open_prs > 0 && (
-                                      <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                                        {status.open_prs} PRs
-                                      </span>
-                                    )}
+                                    <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                                      {status.open_prs} PRs
+                                    </span>
                                   </>
                                 )}
                               </div>

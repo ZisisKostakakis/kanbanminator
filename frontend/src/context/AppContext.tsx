@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from 'react';
-import { fetchSettings, updateSettings as apiUpdateSettings, fetchSyncStatus, fetchIgnoredCount, fetchPullRequests, fetchBuilds, createWebSocket } from '../api';
+import { fetchSettings, updateSettings as apiUpdateSettings, fetchSyncStatus, fetchIgnoredCount, fetchPullRequests, fetchBuilds, fetchPRMetadata, createWebSocket } from '../api';
 import { useAuth } from './AuthContext';
 import type { AppSettings, SyncStatus, PullRequest, BuildsByPR } from '../types';
 
@@ -7,6 +7,7 @@ import type { AppSettings, SyncStatus, PullRequest, BuildsByPR } from '../types'
 const DEFAULT_SETTINGS: AppSettings = {
   sync_enabled: false,
   sync_interval_minutes: 5,
+  status_poll_interval_seconds: 30,
   repositories: [],
   author_filter: '',
   collapsed_columns: [],
@@ -31,6 +32,11 @@ interface AppContextType {
   prLastSyncTime: Date | null;
   refreshPRData: () => Promise<void>;
   clearPRConflictStatus: (repoSlug: string, prId: number) => void;
+  
+  // Status polling data (builds and metadata)
+  statusBuilds: BuildsByPR;
+  statusMetadata: Record<string, any>;
+  refreshStatusData: () => Promise<void>;
   
   // UI State
   isSettingsOpen: boolean;
@@ -123,6 +129,10 @@ export function AppProvider({ children }: AppProviderProps) {
   const [prLastSyncTime, setPRLastSyncTime] = useState<Date | null>(null);
   const prDataInitialized = useRef(false);
   
+  // Status polling data (builds and metadata)
+  const [statusBuilds, setStatusBuilds] = useState<BuildsByPR>({});
+  const [statusMetadata, setStatusMetadata] = useState<Record<string, any>>({});
+  
   // UI state
   const [isSettingsOpen, setSettingsOpen] = useState(false);
   const [selectionMode, setSelectionMode] = useState(false);
@@ -195,12 +205,42 @@ export function AppProvider({ children }: AppProviderProps) {
     }
   }, []);
   
+  // Refresh status data (builds and metadata) - for polling
+  const refreshStatusData = useCallback(async () => {
+    try {
+      const [buildsResult, metadataResult] = await Promise.all([
+        fetchBuilds(),
+        fetchPRMetadata(),
+      ]);
+      setStatusBuilds(buildsResult);
+      setStatusMetadata(metadataResult);
+    } catch (err) {
+      console.debug('Failed to refresh status data:', err);
+    }
+  }, []);
+  
   // Fetch ignored count when authenticated
   useEffect(() => {
     if (isAuthenticated) {
       refreshIgnoredCount();
     }
   }, [isAuthenticated, refreshIgnoredCount]);
+  
+  // Status polling - poll at configured interval
+  useEffect(() => {
+    if (!isAuthenticated) {
+      return;
+    }
+    
+    // Initial fetch
+    refreshStatusData();
+    
+    // Set up polling interval
+    const pollInterval = (settings.status_poll_interval_seconds || 30) * 1000;
+    const interval = setInterval(refreshStatusData, pollInterval);
+    
+    return () => clearInterval(interval);
+  }, [isAuthenticated, settings.status_poll_interval_seconds, refreshStatusData]);
   
   // Load PR data (stable callback)
   const refreshPRData = useCallback(async () => {
@@ -329,6 +369,9 @@ export function AppProvider({ children }: AppProviderProps) {
     prLastSyncTime,
     refreshPRData,
     clearPRConflictStatus,
+    statusBuilds,
+    statusMetadata,
+    refreshStatusData,
     isSettingsOpen,
     setSettingsOpen,
     selectionMode,

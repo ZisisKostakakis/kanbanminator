@@ -22,8 +22,6 @@ import {
 } from '../utils/notifications';
 import {
   fetchTasks,
-  fetchBuilds,
-  fetchPRMetadata,
   acceptTask,
   rejectTask,
   approveTask,
@@ -162,8 +160,7 @@ export function KanbanBoard() {
     review: [],
     done: [],
   });
-  const [builds, setBuilds] = useState<BuildsByPR>({});
-  const [prMetadata, setPRMetadata] = useState<PRMetadataByPR>({});
+  // Removed local state - now using polled data from AppContext
   const [metadataLoading, setMetadataLoading] = useState(true);
   const [quickReplies, setQuickReplies] = useState<QuickReply[]>([]);
   const [bulkProcessing, setBulkProcessing] = useState(false);
@@ -196,6 +193,10 @@ export function KanbanBoard() {
     prData,
     prDataLoading,
     refreshPRData,
+    // Status polling data (builds and metadata)
+    statusBuilds: builds,
+    statusMetadata: prMetadata,
+    refreshStatusData,
   } = useApp();
 
   const loadQuickReplies = async () => {
@@ -219,12 +220,8 @@ export function KanbanBoard() {
   const loadBuildsAndMetadata = async () => {
     setMetadataLoading(true);
     try {
-      const [buildsData, metadataData] = await Promise.all([
-        fetchBuilds(),
-        fetchPRMetadata(),
-      ]);
-      setBuilds(buildsData);
-      setPRMetadata(metadataData);
+      // Use the context's refresh function which updates the polled data
+      await refreshStatusData();
     } catch (e) {
       console.error('Failed to load builds/metadata:', e);
     } finally {

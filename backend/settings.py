@@ -63,6 +63,7 @@ class Setting(Base):
 DEFAULT_SETTINGS = {
     "sync_enabled": False,
     "sync_interval_minutes": 5,
+    "status_poll_interval_seconds": 30,
     "repositories": [],  # Empty means use env default
     "author_filter": "",  # Empty means use env default
     "collapsed_columns": [],

@@ -176,6 +176,7 @@ export interface Column {
 export interface AppSettings {
   sync_enabled: boolean;
   sync_interval_minutes: number;
+  status_poll_interval_seconds: number;
   repositories: string[];
   author_filter: string;
   collapsed_columns: string[];

@@ -976,10 +976,14 @@ async def get_pr_metadata():
             return metadata
     
     # Fallback: fetch fresh data (uses cached PR lists from response_cache)
+    from settings import get_all_settings
+    settings = get_all_settings()
+    repos = settings.get("repositories") or REPOSITORIES
     sync_service = BitbucketSyncService()
     
     try:
         all_prs = await sync_service.get_all_open_prs_with_branches(
+            repos=repos,
             check_conflicts_for_author_only=True
         )
         chains = sync_service.detect_pr_chains(all_prs)
@@ -1169,8 +1173,8 @@ async def get_repos_status():
     
     for repo_slug in repos:
         try:
-            # Get cached PR list (won't make new API call if cached)
-            prs = await sync_service._fetch_repo_prs_cached(repo_slug)
+            # Count PRs filtered by author (same as kanban board), not all repo PRs
+            prs = await sync_service.get_open_prs(repo_slug)
             status[repo_slug] = {
                 "connected": True,
                 "open_prs": len(prs),
@@ -1952,10 +1956,15 @@ async def sync_bitbucket_comments(user_id: Optional[str] = None):
     logger = logging.getLogger(__name__)
     
     from database import SessionLocal
+    from settings import get_all_settings
     db = SessionLocal()
     
     try:
         logger.info(f"Starting unified Bitbucket sync for user {user_id}...")
+        
+        # Use ticked repos from settings; empty list means use env default
+        settings = get_all_settings()
+        repos = settings.get("repositories") or REPOSITORIES
         
         # Get user for per-user Bitbucket access
         user = db.query(User).filter(User.id == user_id).first() if user_id else None
@@ -1963,8 +1972,8 @@ async def sync_bitbucket_comments(user_id: Optional[str] = None):
         # Use per-user BitbucketSyncService if user is connected
         sync_service = BitbucketSyncService(user=user, db=db)
         
-        # Use unified sync to fetch everything in one pass
-        sync_result = await sync_service.full_sync()
+        # Use unified sync to fetch everything in one pass (using settings repos)
+        sync_result = await sync_service.full_sync(repos=repos)
         new_tasks = sync_result["tasks"]
         resolved_comment_ids = sync_result["resolved_comment_ids"]
         open_pr_keys = sync_result["open_pr_keys"]
