@@ -10,7 +10,7 @@ import logging
 import os
 from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import Optional, Callable
+from typing import Optional, Callable, List
 from urllib.parse import urlencode
 
 from fastapi import FastAPI, Depends, HTTPException, BackgroundTasks, WebSocket, WebSocketDisconnect, Query
@@ -2313,6 +2313,7 @@ async def rebase_pr(
 
 class SquashRebaseRequest(BaseModel):
     squash_message: str
+    commit_hashes: Optional[List[str]] = None  # If provided, only squash these commits
 
 
 @app.post("/api/rebase/{repo_slug}/{pr_id}/squash")
@@ -2324,12 +2325,19 @@ async def squash_rebase_pr(
     db: Session = Depends(get_db),
 ):
     """
-    Squash all commits and rebase onto destination.
+    Squash selected commits and rebase onto destination.
+    If commit_hashes is provided, only those commits will be squashed.
+    Otherwise, all commits will be squashed.
     """
     from services.rebase_service import RebaseService
     
     rebase_service = RebaseService(db=db, user=current_user)
-    result = await rebase_service.squash_rebase_pr(repo_slug, pr_id, request.squash_message)
+    result = await rebase_service.squash_rebase_pr(
+        repo_slug, 
+        pr_id, 
+        request.squash_message,
+        request.commit_hashes
+    )
     
     if not result.success and not result.conflicts:
         raise HTTPException(status_code=400, detail=result.error or result.message)
@@ -2423,6 +2431,9 @@ async def sync_pr_with_main(
                 sync_status["progress"] = 100
                 sync_status["message"] = result.get("message", "Sync completed successfully")
                 sync_status["new_commit_hash"] = result.get("new_commit_hash")
+                # Include repo_slug and pr_id for frontend optimistic updates
+                sync_status["repo_slug"] = repo_slug
+                sync_status["pr_id"] = pr_id
                 await broadcast_update("sync_completed", sync_status)
             else:
                 sync_status["status"] = "error"

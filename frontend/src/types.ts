@@ -344,6 +344,26 @@ export interface RebaseResult {
   new_commit_hash?: string;
   conflicts?: ConflictState;
   error?: string;
+  sync_id?: string;
+  status?: string;
+}
+
+// Sync operation tracking
+export interface SyncLogEntry {
+  line: string;
+  stream_type: 'stdout' | 'stderr';
+  timestamp: number;
+}
+
+export interface SyncOperationState {
+  syncId: string;
+  repoSlug: string;
+  prId: number;
+  status: 'starting' | 'in_progress' | 'completed' | 'error';
+  progress: number;
+  stage: string;
+  message: string;
+  logs: SyncLogEntry[];
 }
 
 export interface PRChain {

@@ -1,15 +1,17 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { 
   rebasePR, 
   syncPRWithMain, 
   cascadeRebaseChain,
-  triggerSync 
+  triggerSync,
+  createWebSocket,
 } from '../api';
 import { SquashModal } from './SquashModal';
 import { ChainGraphView } from './ChainGraphView';
 import { ConflictEditor } from './ConflictEditor';
 import { useApp } from '../context/AppContext';
-import type { PullRequest, PRChain, RebaseResult } from '../types';
+import { useAuth } from '../context/AuthContext';
+import type { PullRequest, PRChain, RebaseResult, SyncLogEntry, SyncOperationState } from '../types';
 
 // ==================== Exported for use in KanbanBoard ====================
 
@@ -108,9 +110,13 @@ interface PRCardProps {
   isLoading: boolean;
   isChained?: boolean;
   chainDepth?: number;
+  syncOperation?: SyncOperationState | null;
+  onViewSyncLogs?: () => void;
 }
 
-function PRCard({ pr, onRebase, onSyncMain, onSquash, isLoading, isChained, chainDepth = 0 }: PRCardProps) {
+function PRCard({ pr, onRebase, onSyncMain, onSquash, isLoading, isChained, chainDepth = 0, syncOperation, onViewSyncLogs }: PRCardProps) {
+  const isSyncing = syncOperation && syncOperation.prId === pr.id && syncOperation.repoSlug === pr.repo_slug && 
+    (syncOperation.status === 'starting' || syncOperation.status === 'in_progress');
   const needsRebase = pr.rebase_status.needs_rebase;
   const hasConflicts = pr.has_conflicts || pr.rebase_status.has_conflicts;
   const prUrl = getBitbucketPrUrl(pr);
@@ -293,33 +299,78 @@ function PRCard({ pr, onRebase, onSyncMain, onSquash, isLoading, isChained, chai
               </span>
             )}
           </div>
+          
+          {/* Sync Progress Indicator */}
+          {isSyncing && syncOperation && (
+            <div 
+              className="mt-3 rounded-lg overflow-hidden cursor-pointer"
+              style={{ 
+                background: 'rgba(59, 130, 246, 0.1)',
+                border: '1px solid rgba(59, 130, 246, 0.2)',
+              }}
+              onClick={onViewSyncLogs}
+            >
+              {/* Progress bar */}
+              <div 
+                className="h-1 transition-all duration-500"
+                style={{ 
+                  width: `${syncOperation.progress}%`,
+                  background: 'linear-gradient(90deg, #3b82f6 0%, #2563eb 100%)',
+                }}
+              />
+              <div className="flex items-center justify-between gap-2 text-xs py-2 px-3">
+                <div className="flex items-center gap-2">
+                  <svg className="w-3 h-3 animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor" style={{ color: '#3b82f6' }}>
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                  </svg>
+                  <span style={{ color: '#60a5fa' }}>
+                    {syncOperation.status === 'starting' && 'Starting sync...'}
+                    {syncOperation.status === 'in_progress' && (syncOperation.stage || 'Syncing with main...')}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span style={{ color: 'var(--text-muted)' }}>{syncOperation.progress}%</span>
+                  <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" style={{ color: 'var(--text-muted)' }}>
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                  </svg>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
         
         {/* Actions */}
         <div className="flex flex-col gap-2">
           <button
             onClick={() => onSyncMain(pr)}
-            disabled={isLoading || pr.rebase_status.in_progress}
+            disabled={isLoading || pr.rebase_status.in_progress || isSyncing}
             className="px-3 py-1.5 text-xs font-semibold rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed"
             style={{
-              background: 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)',
-              color: 'white',
-              boxShadow: '0 2px 8px rgba(59, 130, 246, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.15)',
+              background: isSyncing 
+                ? 'rgba(59, 130, 246, 0.2)' 
+                : 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)',
+              color: isSyncing ? '#60a5fa' : 'white',
+              boxShadow: isSyncing 
+                ? 'none' 
+                : '0 2px 8px rgba(59, 130, 246, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.15)',
             }}
             onMouseEnter={(e) => {
-              if (!isLoading && !pr.rebase_status.in_progress) {
+              if (!isLoading && !pr.rebase_status.in_progress && !isSyncing) {
                 e.currentTarget.style.background = 'linear-gradient(135deg, #60a5fa 0%, #3b82f6 100%)';
                 e.currentTarget.style.boxShadow = '0 4px 16px rgba(59, 130, 246, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.2)';
                 e.currentTarget.style.transform = 'translateY(-1px)';
               }
             }}
             onMouseLeave={(e) => {
-              e.currentTarget.style.background = 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)';
-              e.currentTarget.style.boxShadow = '0 2px 8px rgba(59, 130, 246, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.15)';
-              e.currentTarget.style.transform = 'translateY(0)';
+              if (!isSyncing) {
+                e.currentTarget.style.background = 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)';
+                e.currentTarget.style.boxShadow = '0 2px 8px rgba(59, 130, 246, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.15)';
+                e.currentTarget.style.transform = 'translateY(0)';
+              }
             }}
           >
-            Sync with main
+            {isSyncing ? 'Syncing...' : 'Sync with main'}
           </button>
           <button
             onClick={() => onRebase(pr)}
@@ -384,9 +435,11 @@ interface ChainCardProps {
   onSyncMain: (pr: PullRequest) => void;
   onSquash: (pr: PullRequest) => void;
   isLoading: boolean;
+  syncOperation?: SyncOperationState | null;
+  onViewSyncLogs?: () => void;
 }
 
-function ChainCard({ chain, onCascadeRebase, onRebase, onSyncMain, onSquash, isLoading }: ChainCardProps) {
+function ChainCard({ chain, onCascadeRebase, onRebase, onSyncMain, onSquash, isLoading, syncOperation, onViewSyncLogs }: ChainCardProps) {
   const [isExpanded, setIsExpanded] = useState(true);
   const [showGraph, setShowGraph] = useState(false);
   
@@ -522,6 +575,8 @@ function ChainCard({ chain, onCascadeRebase, onRebase, onSyncMain, onSquash, isL
               onSyncMain={onSyncMain}
               onSquash={onSquash}
               isLoading={isLoading}
+              syncOperation={syncOperation}
+              onViewSyncLogs={onViewSyncLogs}
               isChained
               chainDepth={index}
             />
@@ -540,9 +595,12 @@ export function PRRebasePage({ embedded = false, onNavigateBack }: PRManagerCont
     prDataError, 
     prLastSyncTime, 
     refreshPRData,
+    clearPRConflictStatus,
     syncStatus,
     settings,
   } = useApp();
+  
+  const { isAuthenticated } = useAuth();
   
   const [actionLoading, setActionLoading] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -550,14 +608,101 @@ export function PRRebasePage({ embedded = false, onNavigateBack }: PRManagerCont
   const [squashModalPR, setSquashModalPR] = useState<PullRequest | null>(null);
   const [conflictPR, setConflictPR] = useState<{ repoSlug: string; prId: number } | null>(null);
   const [syncing, setSyncing] = useState(false);
-
-  // Load PR data on first mount if not already loaded
-  // Skip if embedded - parent component handles loading
+  
+  // Sync operation state
+  const [syncOperation, setSyncOperation] = useState<SyncOperationState | null>(null);
+  const [showSyncLogsModal, setShowSyncLogsModal] = useState(false);
+  const syncLogsRef = useRef<HTMLDivElement>(null);
+  const syncIdRef = useRef<string | null>(null);
+  
+  // Keep the ref in sync with the current sync operation
   useEffect(() => {
-    if (!embedded && prData.length === 0 && !prDataLoading && !prDataError) {
-      refreshPRData();
+    syncIdRef.current = syncOperation?.syncId || null;
+  }, [syncOperation?.syncId]);
+  
+  // WebSocket for real-time sync updates
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    
+    const ws = createWebSocket((data: { type: string; data?: Record<string, unknown>; [key: string]: unknown }) => {
+      const currentSyncId = syncIdRef.current;
+      
+      if (data.type === 'sync_progress') {
+        const progressData = data.data as { id?: string; repo_slug?: string; pr_id?: number; status?: string; progress?: number; message?: string };
+        if (progressData?.id && currentSyncId === progressData.id) {
+          setSyncOperation(prev => prev ? {
+            ...prev,
+            status: (progressData.status as SyncOperationState['status']) || prev.status,
+            progress: progressData.progress ?? prev.progress,
+            stage: progressData.message || prev.stage,
+          } : null);
+        }
+      } else if (data.type === 'sync_log') {
+        const logData = data.data as { id?: string; line?: string; stream_type?: 'stdout' | 'stderr' };
+        if (logData?.id && currentSyncId === logData.id && logData.line) {
+          const newLog: SyncLogEntry = {
+            line: logData.line,
+            stream_type: logData.stream_type || 'stdout',
+            timestamp: Date.now(),
+          };
+          setSyncOperation(prev => prev ? {
+            ...prev,
+            logs: [...prev.logs, newLog],
+          } : null);
+        }
+      } else if (data.type === 'sync_completed') {
+        const completeData = data.data as { id?: string; message?: string; repo_slug?: string; pr_id?: number };
+        if (completeData?.id && currentSyncId === completeData.id) {
+          setSyncOperation(prev => prev ? {
+            ...prev,
+            status: 'completed',
+            progress: 100,
+            stage: completeData.message || 'Sync completed successfully',
+          } : null);
+          setSuccessMessage(completeData.message || 'Sync completed successfully');
+          setTimeout(() => setSuccessMessage(null), 3000);
+          
+          // Optimistically clear conflict status for this PR immediately
+          // This prevents stale Bitbucket API data from showing conflicts after successful sync
+          if (completeData.repo_slug && completeData.pr_id) {
+            clearPRConflictStatus(completeData.repo_slug, completeData.pr_id);
+          }
+          
+          // Also refresh PR data to get the latest from Bitbucket (with a short delay to allow propagation)
+          setTimeout(() => refreshPRData(), 2000);
+          
+          // Clear sync operation after a short delay
+          setTimeout(() => setSyncOperation(null), 2000);
+        }
+      } else if (data.type === 'sync_error') {
+        const errorData = data.data as { id?: string; message?: string; error?: string };
+        if (errorData?.id && currentSyncId === errorData.id) {
+          setSyncOperation(prev => prev ? {
+            ...prev,
+            status: 'error',
+            stage: errorData.message || errorData.error || 'Sync failed',
+          } : null);
+          setLocalError(errorData.message || errorData.error || 'Sync failed');
+          // Clear sync operation after a delay
+          setTimeout(() => setSyncOperation(null), 5000);
+        }
+      }
+    });
+    
+    return () => ws.close();
+  }, [isAuthenticated, refreshPRData]);
+  
+  // Auto-scroll sync logs
+  useEffect(() => {
+    if (syncLogsRef.current && showSyncLogsModal) {
+      syncLogsRef.current.scrollTop = syncLogsRef.current.scrollHeight;
     }
-  }, [embedded, prData.length, prDataLoading, prDataError, refreshPRData]);
+  }, [syncOperation?.logs.length, showSyncLogsModal]);
+
+  // Note: PR data is NOT loaded automatically on mount.
+  // It should only be fetched when:
+  // 1. Auto-sync interval triggers (handled by backend WebSocket sync_complete event)
+  // 2. User manually clicks the sync/refresh button
 
   // Combined error state
   const error = localError || prDataError;
@@ -575,7 +720,10 @@ export function PRRebasePage({ embedded = false, onNavigateBack }: PRManagerCont
       if (result.success) {
         setSuccessMessage(`Successfully rebased ${pr.source_branch}`);
         setTimeout(() => setSuccessMessage(null), 3000);
-        refreshPRData();
+        // Optimistically clear conflict status
+        clearPRConflictStatus(pr.repo_slug, pr.id);
+        // Refresh with delay for Bitbucket API propagation
+        setTimeout(() => refreshPRData(), 2000);
       } else if (result.conflicts) {
         // Open conflict editor
         setConflictPR({ repoSlug: pr.repo_slug, prId: pr.id });
@@ -589,23 +737,77 @@ export function PRRebasePage({ embedded = false, onNavigateBack }: PRManagerCont
 
   const handleSyncMain = async (pr: PullRequest) => {
     try {
-      setActionLoading(true);
       setError(null);
+      
+      // Set immediate visual feedback - show syncing state before API call
+      const tempSyncId = `temp_${pr.repo_slug}_${pr.id}_${Date.now()}`;
+      setSyncOperation({
+        syncId: tempSyncId,
+        repoSlug: pr.repo_slug,
+        prId: pr.id,
+        status: 'starting',
+        progress: 5,
+        stage: 'Initiating sync with main...',
+        message: 'Connecting to server...',
+        logs: [],
+      });
+      
       const result = await syncPRWithMain(pr.repo_slug, pr.id);
-      if (result.success) {
+      
+      if (result.sync_id) {
+        // Update with actual sync_id for WebSocket tracking
+        setSyncOperation({
+          syncId: result.sync_id,
+          repoSlug: pr.repo_slug,
+          prId: pr.id,
+          status: 'in_progress',
+          progress: 10,
+          stage: result.message || 'Starting sync with main...',
+          message: result.message || 'Starting sync...',
+          logs: [],
+        });
+      } else if (result.success) {
+        // Immediate success (no background task)
+        setSyncOperation(prev => prev ? {
+          ...prev,
+          status: 'completed',
+          progress: 100,
+          stage: 'Sync completed successfully',
+        } : null);
         setSuccessMessage(`Successfully synced ${pr.source_branch} with main`);
         setTimeout(() => setSuccessMessage(null), 3000);
-        refreshPRData();
+        
+        // Optimistically clear conflict status for this PR immediately
+        clearPRConflictStatus(pr.repo_slug, pr.id);
+        
+        // Refresh PR data with delay to allow Bitbucket API to update
+        setTimeout(() => refreshPRData(), 2000);
+        
+        // Clear sync operation after a short delay
+        setTimeout(() => setSyncOperation(null), 1500);
       } else if (result.conflicts) {
-        // Open conflict editor
+        // Clear sync operation and open conflict editor
+        setSyncOperation(null);
         setConflictPR({ repoSlug: pr.repo_slug, prId: pr.id });
+      } else {
+        // No sync_id but also not explicitly success - clear state
+        setSyncOperation(null);
       }
     } catch (err) {
+      // Show error state briefly then clear
+      setSyncOperation(prev => prev ? {
+        ...prev,
+        status: 'error',
+        stage: err instanceof Error ? err.message : 'Failed to sync with main',
+      } : null);
       setError(err instanceof Error ? err.message : 'Failed to sync with main');
-    } finally {
-      setActionLoading(false);
+      setTimeout(() => setSyncOperation(null), 3000);
     }
   };
+  
+  const handleViewSyncLogs = useCallback(() => {
+    setShowSyncLogsModal(true);
+  }, []);
 
   const handleCascadeRebase = async (chain: PRChain) => {
     try {
@@ -616,7 +818,12 @@ export function PRRebasePage({ embedded = false, onNavigateBack }: PRManagerCont
       if (result.success) {
         setSuccessMessage(`Successfully rebased entire chain (${chain.prs.length} PRs)`);
         setTimeout(() => setSuccessMessage(null), 3000);
-        refreshPRData();
+        // Optimistically clear conflict status for all PRs in the chain
+        for (const pr of chain.prs) {
+          clearPRConflictStatus(pr.repo_slug, pr.id);
+        }
+        // Refresh with delay for Bitbucket API propagation
+        setTimeout(() => refreshPRData(), 2000);
       } else if (result.conflicts) {
         // Open conflict editor for the PR that has conflicts
         setConflictPR({ 
@@ -634,7 +841,12 @@ export function PRRebasePage({ embedded = false, onNavigateBack }: PRManagerCont
   const handleConflictResolved = () => {
     setSuccessMessage('Conflicts resolved successfully');
     setTimeout(() => setSuccessMessage(null), 3000);
-    refreshPRData();
+    // Optimistically clear conflict status for the resolved PR
+    if (conflictPR) {
+      clearPRConflictStatus(conflictPR.repoSlug, conflictPR.prId);
+    }
+    // Refresh with delay for Bitbucket API propagation
+    setTimeout(() => refreshPRData(), 2000);
   };
 
   const handleRefresh = async () => {
@@ -659,7 +871,12 @@ export function PRRebasePage({ embedded = false, onNavigateBack }: PRManagerCont
   const handleSquashSuccess = (result: RebaseResult) => {
     setSuccessMessage(result.message || 'Successfully squashed commits');
     setTimeout(() => setSuccessMessage(null), 3000);
-    refreshPRData();
+    // Optimistically clear conflict status for the PR that was squashed
+    if (squashModalPR) {
+      clearPRConflictStatus(squashModalPR.repo_slug, squashModalPR.id);
+    }
+    // Refresh with delay for Bitbucket API propagation
+    setTimeout(() => refreshPRData(), 2000);
   };
 
   const navigateToBoard = () => {
@@ -778,6 +995,8 @@ export function PRRebasePage({ embedded = false, onNavigateBack }: PRManagerCont
                         onSyncMain={handleSyncMain}
                         onSquash={handleSquash}
                         isLoading={actionLoading}
+                        syncOperation={syncOperation}
+                        onViewSyncLogs={handleViewSyncLogs}
                       />
                     ))}
                   </div>
@@ -799,6 +1018,8 @@ export function PRRebasePage({ embedded = false, onNavigateBack }: PRManagerCont
                         onSyncMain={handleSyncMain}
                         onSquash={handleSquash}
                         isLoading={actionLoading}
+                        syncOperation={syncOperation}
+                        onViewSyncLogs={handleViewSyncLogs}
                       />
                     ))}
                   </div>
@@ -829,6 +1050,155 @@ export function PRRebasePage({ embedded = false, onNavigateBack }: PRManagerCont
             onResolved={handleConflictResolved}
             onError={(err) => setError(err)}
           />
+        )}
+
+        {/* Sync Logs Modal */}
+        {showSyncLogsModal && syncOperation && (
+          <div 
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60"
+            onClick={() => setShowSyncLogsModal(false)}
+          >
+            <div 
+              className="w-full max-w-3xl max-h-[80vh] rounded-xl overflow-hidden shadow-2xl"
+              style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-subtle)' }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Modal Header */}
+              <div 
+                className="flex items-center justify-between px-6 py-4"
+                style={{ borderBottom: '1px solid var(--border-subtle)' }}
+              >
+                <div className="flex items-center gap-3">
+                  <div 
+                    className="p-2 rounded-lg"
+                    style={{ 
+                      background: syncOperation.status === 'error' 
+                        ? 'rgba(239, 68, 68, 0.1)' 
+                        : syncOperation.status === 'completed'
+                        ? 'rgba(16, 185, 129, 0.1)'
+                        : 'rgba(59, 130, 246, 0.1)' 
+                    }}
+                  >
+                    {syncOperation.status === 'completed' ? (
+                      <svg className="w-5 h-5" style={{ color: '#10b981' }} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                      </svg>
+                    ) : syncOperation.status === 'error' ? (
+                      <svg className="w-5 h-5" style={{ color: '#ef4444' }} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                      </svg>
+                    ) : (
+                      <svg className="w-5 h-5 animate-spin" style={{ color: '#3b82f6' }} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                      </svg>
+                    )}
+                  </div>
+                  <div>
+                    <h3 className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      Sync with Main - {syncOperation.repoSlug}
+                    </h3>
+                    <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
+                      PR #{syncOperation.prId} - {syncOperation.stage}
+                    </p>
+                  </div>
+                </div>
+                <button 
+                  onClick={() => setShowSyncLogsModal(false)}
+                  className="p-2 rounded-lg hover:bg-white/10 transition-colors"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                </button>
+              </div>
+              
+              {/* Progress bar */}
+              <div 
+                className="h-1"
+                style={{ background: 'var(--bg-tertiary)' }}
+              >
+                <div 
+                  className="h-full transition-all duration-500"
+                  style={{ 
+                    width: `${syncOperation.progress}%`,
+                    background: syncOperation.status === 'error' 
+                      ? '#ef4444'
+                      : syncOperation.status === 'completed'
+                      ? '#10b981'
+                      : 'linear-gradient(90deg, #3b82f6 0%, #2563eb 100%)',
+                  }}
+                />
+              </div>
+              
+              {/* Logs */}
+              <div 
+                ref={syncLogsRef}
+                className="p-4 overflow-y-auto font-mono text-xs"
+                style={{ 
+                  maxHeight: '400px',
+                  background: 'var(--bg-primary)',
+                }}
+              >
+                {syncOperation.logs.length === 0 ? (
+                  <div 
+                    className="flex items-center gap-2 py-8 justify-center"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    <svg className="w-4 h-4 animate-pulse" fill="currentColor" viewBox="0 0 8 8">
+                      <circle cx="4" cy="4" r="3" />
+                    </svg>
+                    Waiting for agent output...
+                  </div>
+                ) : (
+                  <div className="space-y-0.5">
+                    {syncOperation.logs.map((log, index) => (
+                      <div 
+                        key={index}
+                        className="leading-relaxed"
+                        style={{ 
+                          color: log.stream_type === 'stderr' ? '#f87171' : '#a5b4c6',
+                          wordBreak: 'break-word',
+                        }}
+                      >
+                        {log.stream_type === 'stderr' && (
+                          <span style={{ color: '#ef4444', marginRight: '4px' }}>!</span>
+                        )}
+                        {log.line}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+              
+              {/* Footer */}
+              <div 
+                className="flex items-center justify-between px-6 py-3"
+                style={{ borderTop: '1px solid var(--border-subtle)', background: 'var(--bg-tertiary)' }}
+              >
+                <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                  {syncOperation.logs.length} log entries
+                </span>
+                <span 
+                  className="text-xs font-medium px-2 py-1 rounded"
+                  style={{ 
+                    background: syncOperation.status === 'error' 
+                      ? 'rgba(239, 68, 68, 0.1)' 
+                      : syncOperation.status === 'completed'
+                      ? 'rgba(16, 185, 129, 0.1)'
+                      : 'rgba(59, 130, 246, 0.1)',
+                    color: syncOperation.status === 'error' 
+                      ? '#f87171' 
+                      : syncOperation.status === 'completed'
+                      ? '#34d399'
+                      : '#60a5fa',
+                  }}
+                >
+                  {syncOperation.progress}% complete
+                </span>
+              </div>
+            </div>
+          </div>
         )}
       </div>
     );
@@ -1032,6 +1402,8 @@ export function PRRebasePage({ embedded = false, onNavigateBack }: PRManagerCont
                       onSyncMain={handleSyncMain}
                       onSquash={handleSquash}
                       isLoading={actionLoading}
+                      syncOperation={syncOperation}
+                      onViewSyncLogs={handleViewSyncLogs}
                     />
                   ))}
                 </div>
@@ -1053,6 +1425,8 @@ export function PRRebasePage({ embedded = false, onNavigateBack }: PRManagerCont
                       onSyncMain={handleSyncMain}
                       onSquash={handleSquash}
                       isLoading={actionLoading}
+                      syncOperation={syncOperation}
+                      onViewSyncLogs={handleViewSyncLogs}
                     />
                   ))}
                 </div>
@@ -1083,6 +1457,155 @@ export function PRRebasePage({ embedded = false, onNavigateBack }: PRManagerCont
           onResolved={handleConflictResolved}
           onError={(err) => setError(err)}
         />
+      )}
+
+      {/* Sync Logs Modal */}
+      {showSyncLogsModal && syncOperation && (
+        <div 
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60"
+          onClick={() => setShowSyncLogsModal(false)}
+        >
+          <div 
+            className="w-full max-w-3xl max-h-[80vh] rounded-xl overflow-hidden shadow-2xl"
+            style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-subtle)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div 
+              className="flex items-center justify-between px-6 py-4"
+              style={{ borderBottom: '1px solid var(--border-subtle)' }}
+            >
+              <div className="flex items-center gap-3">
+                <div 
+                  className="p-2 rounded-lg"
+                  style={{ 
+                    background: syncOperation.status === 'error' 
+                      ? 'rgba(239, 68, 68, 0.1)' 
+                      : syncOperation.status === 'completed'
+                      ? 'rgba(16, 185, 129, 0.1)'
+                      : 'rgba(59, 130, 246, 0.1)' 
+                  }}
+                >
+                  {syncOperation.status === 'completed' ? (
+                    <svg className="w-5 h-5" style={{ color: '#10b981' }} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                    </svg>
+                  ) : syncOperation.status === 'error' ? (
+                    <svg className="w-5 h-5" style={{ color: '#ef4444' }} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                  ) : (
+                    <svg className="w-5 h-5 animate-spin" style={{ color: '#3b82f6' }} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                    </svg>
+                  )}
+                </div>
+                <div>
+                  <h3 className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                    Sync with Main - {syncOperation.repoSlug}
+                  </h3>
+                  <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
+                    PR #{syncOperation.prId} - {syncOperation.stage}
+                  </p>
+                </div>
+              </div>
+              <button 
+                onClick={() => setShowSyncLogsModal(false)}
+                className="p-2 rounded-lg hover:bg-white/10 transition-colors"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+            
+            {/* Progress bar */}
+            <div 
+              className="h-1"
+              style={{ background: 'var(--bg-tertiary)' }}
+            >
+              <div 
+                className="h-full transition-all duration-500"
+                style={{ 
+                  width: `${syncOperation.progress}%`,
+                  background: syncOperation.status === 'error' 
+                    ? '#ef4444'
+                    : syncOperation.status === 'completed'
+                    ? '#10b981'
+                    : 'linear-gradient(90deg, #3b82f6 0%, #2563eb 100%)',
+                }}
+              />
+            </div>
+            
+            {/* Logs */}
+            <div 
+              ref={syncLogsRef}
+              className="p-4 overflow-y-auto font-mono text-xs"
+              style={{ 
+                maxHeight: '400px',
+                background: 'var(--bg-primary)',
+              }}
+            >
+              {syncOperation.logs.length === 0 ? (
+                <div 
+                  className="flex items-center gap-2 py-8 justify-center"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <svg className="w-4 h-4 animate-pulse" fill="currentColor" viewBox="0 0 8 8">
+                    <circle cx="4" cy="4" r="3" />
+                  </svg>
+                  Waiting for agent output...
+                </div>
+              ) : (
+                <div className="space-y-0.5">
+                  {syncOperation.logs.map((log, index) => (
+                    <div 
+                      key={index}
+                      className="leading-relaxed"
+                      style={{ 
+                        color: log.stream_type === 'stderr' ? '#f87171' : '#a5b4c6',
+                        wordBreak: 'break-word',
+                      }}
+                    >
+                      {log.stream_type === 'stderr' && (
+                        <span style={{ color: '#ef4444', marginRight: '4px' }}>!</span>
+                      )}
+                      {log.line}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            
+            {/* Footer */}
+            <div 
+              className="flex items-center justify-between px-6 py-3"
+              style={{ borderTop: '1px solid var(--border-subtle)', background: 'var(--bg-tertiary)' }}
+            >
+              <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                {syncOperation.logs.length} log entries
+              </span>
+              <span 
+                className="text-xs font-medium px-2 py-1 rounded"
+                style={{ 
+                  background: syncOperation.status === 'error' 
+                    ? 'rgba(239, 68, 68, 0.1)' 
+                    : syncOperation.status === 'completed'
+                    ? 'rgba(16, 185, 129, 0.1)'
+                    : 'rgba(59, 130, 246, 0.1)',
+                  color: syncOperation.status === 'error' 
+                    ? '#f87171' 
+                    : syncOperation.status === 'completed'
+                    ? '#34d399'
+                    : '#60a5fa',
+                }}
+              >
+                {syncOperation.progress}% complete
+              </span>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

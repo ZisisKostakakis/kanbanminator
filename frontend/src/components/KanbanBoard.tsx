@@ -489,14 +489,11 @@ export function KanbanBoard() {
     refreshIgnoredCount();
   }, [showIgnored, refreshIgnoredCount]);
 
-  // On mount, load quick replies, builds/metadata, and PR data
+  // On mount, load quick replies and builds/metadata
+  // Note: PR data is NOT loaded automatically - only via manual sync or auto-sync interval
   useEffect(() => {
     loadQuickReplies();
     loadBuildsAndMetadata();
-    // Load PR data in the background so it's ready when user switches to PR Manager tab
-    if (prData.length === 0 && !prDataLoading) {
-      refreshPRData();
-    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

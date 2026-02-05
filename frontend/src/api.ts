@@ -505,11 +505,15 @@ export async function rebasePR(repoSlug: string, prId: number): Promise<RebaseRe
 export async function squashRebasePR(
   repoSlug: string, 
   prId: number, 
-  squashMessage: string
+  squashMessage: string,
+  commitHashes?: string[]
 ): Promise<RebaseResult> {
   const response = await authFetch(`${API_BASE}/api/rebase/${repoSlug}/${prId}/squash`, {
     method: 'POST',
-    body: JSON.stringify({ squash_message: squashMessage }),
+    body: JSON.stringify({ 
+      squash_message: squashMessage,
+      commit_hashes: commitHashes,
+    }),
   });
   if (!response.ok) {
     const error = await response.json();

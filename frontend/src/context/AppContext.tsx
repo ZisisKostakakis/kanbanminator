@@ -29,6 +29,7 @@ interface AppContextType {
   prDataError: string | null;
   prLastSyncTime: Date | null;
   refreshPRData: () => Promise<void>;
+  clearPRConflictStatus: (repoSlug: string, prId: number) => void;
   
   // UI State
   isSettingsOpen: boolean;
@@ -215,14 +216,30 @@ export function AppProvider({ children }: AppProviderProps) {
     }
   }, []);
   
-  // Load PR data on initial mount when authenticated
-  useEffect(() => {
-    if (!isAuthenticated) return;
-    if (prDataInitialized.current) return;
-    
-    // Load PR data in background so it's ready when user switches to PR Manager tab
-    refreshPRData();
-  }, [isAuthenticated, refreshPRData]);
+  // Update a specific PR's conflict status optimistically (for when sync/rebase succeeds)
+  const clearPRConflictStatus = useCallback((repoSlug: string, prId: number) => {
+    setPRData((prev) => prev.map((pr) => {
+      if (pr.repo_slug === repoSlug && pr.id === prId) {
+        return {
+          ...pr,
+          has_conflicts: false,
+          rebase_status: {
+            ...pr.rebase_status,
+            has_conflicts: false,
+            conflict_files: [],
+            needs_rebase: false,
+            behind_count: 0,
+          },
+        };
+      }
+      return pr;
+    }));
+  }, []);
+  
+  // Note: PR data is NOT loaded automatically on mount.
+  // It should only be fetched when:
+  // 1. Auto-sync interval triggers (handled by backend WebSocket sync_complete event)
+  // 2. User manually clicks the sync/refresh button
   
   // WebSocket for PR data sync (same as tasks)
   useEffect(() => {
@@ -303,6 +320,7 @@ export function AppProvider({ children }: AppProviderProps) {
     prDataError,
     prLastSyncTime,
     refreshPRData,
+    clearPRConflictStatus,
     isSettingsOpen,
     setSettingsOpen,
     selectionMode,

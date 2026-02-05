@@ -18,7 +18,7 @@ import os
 import logging
 import asyncio
 import shutil
-from typing import Optional, TYPE_CHECKING
+from typing import Optional, List, TYPE_CHECKING
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -579,7 +579,8 @@ class RebaseService:
         source_branch: str,
         destination_branch: str,
         squash: bool = False,
-        squash_message: Optional[str] = None
+        squash_message: Optional[str] = None,
+        squash_commit_hashes: Optional[List[str]] = None
     ) -> RebaseResult:
         """
         Execute the actual rebase operation.
@@ -622,33 +623,177 @@ class RebaseService:
                 await run_git_command(["git", "reset", "--hard", f"origin/{source_branch}"], repo_path)
                 
                 if squash:
-                    # Get number of commits to squash
+                    # Get all commit hashes in order (oldest first)
                     stdout, _, _ = await run_git_command(
-                        ["git", "rev-list", "--count", f"origin/{destination_branch}..HEAD"],
+                        ["git", "rev-list", "--reverse", f"origin/{destination_branch}..HEAD"],
                         repo_path
                     )
-                    commit_count = int(stdout.strip()) if stdout.strip().isdigit() else 0
+                    all_commit_hashes = [h.strip() for h in stdout.strip().split('\n') if h.strip()]
+                    commit_count = len(all_commit_hashes)
                     
                     if commit_count > 1:
-                        # Soft reset to destination and create single commit
-                        await run_git_command(
-                            ["git", "reset", "--soft", f"origin/{destination_branch}"],
-                            repo_path
-                        )
+                        # Check if we're squashing all commits or just selected ones
+                        selected_hashes = set(squash_commit_hashes) if squash_commit_hashes else set(all_commit_hashes)
+                        all_selected = len(selected_hashes) >= commit_count or not squash_commit_hashes
                         
-                        message = squash_message or f"Squashed {commit_count} commits"
-                        stdout, stderr, returncode = await run_git_command(
-                            ["git", "commit", "-m", message],
-                            repo_path
-                        )
-                        
-                        if returncode != 0:
-                            # Cleanup the task workspace before returning
+                        if all_selected:
+                            # Simple squash: soft reset to destination and create single commit
+                            await run_git_command(
+                                ["git", "reset", "--soft", f"origin/{destination_branch}"],
+                                repo_path
+                            )
+                            
+                            message = squash_message or f"Squashed {commit_count} commits"
+                            stdout, stderr, returncode = await run_git_command(
+                                ["git", "commit", "-m", message],
+                                repo_path
+                            )
+                            
+                            if returncode != 0:
+                                await cleanup_task_workspace(self.user_id, task_id, repo_slug)
+                                return RebaseResult(
+                                    success=False,
+                                    message=f"Squash commit failed: {stderr}",
+                                    error=stderr
+                                )
+                        else:
+                            # Selective squash: use interactive rebase with auto-generated todo
+                            # Create a script that generates the rebase todo list
+                            import os
+                            
+                            logger.info(f"Selective squash: {len(selected_hashes)} commits selected out of {len(all_commit_hashes)}")
+                            logger.info(f"Selected hashes: {selected_hashes}")
+                            logger.info(f"All commit hashes: {all_commit_hashes}")
+                            
+                            # Build the rebase todo commands
+                            # Selected commits: first one is "pick" (we'll amend message later), rest are "fixup"
+                            # Unselected commits: "pick" (keep as-is)
+                            todo_lines = []
+                            first_selected = True
+                            selected_count = 0
+                            
+                            for commit_hash in all_commit_hashes:
+                                short_hash = commit_hash[:7] if len(commit_hash) > 7 else commit_hash
+                                
+                                # Check if this commit is in the selected list (match short or full hash)
+                                is_selected = any(
+                                    commit_hash.startswith(sel_hash) or 
+                                    sel_hash.startswith(short_hash) or
+                                    short_hash == sel_hash[:7] if len(sel_hash) > 7 else short_hash == sel_hash
+                                    for sel_hash in selected_hashes
+                                )
+                                
+                                logger.info(f"Commit {short_hash}: selected={is_selected}")
+                                
+                                if is_selected:
+                                    selected_count += 1
+                                    if first_selected:
+                                        # First selected commit: pick it (we'll amend the message later)
+                                        todo_lines.append(f"pick {short_hash}")
+                                        first_selected = False
+                                    else:
+                                        # Subsequent selected commits: fixup into the first
+                                        todo_lines.append(f"fixup {short_hash}")
+                                else:
+                                    # Unselected commit: keep it as-is
+                                    todo_lines.append(f"pick {short_hash}")
+                            
+                            logger.info(f"Selected count in todo: {selected_count}")
+                            
+                            if selected_count < 2:
+                                await cleanup_task_workspace(self.user_id, task_id, repo_slug)
+                                return RebaseResult(
+                                    success=False,
+                                    message="At least 2 commits must be selected to squash",
+                                    error="Not enough commits selected"
+                                )
+                            
+                            # Create a temporary script for GIT_SEQUENCE_EDITOR
+                            todo_content = '\n'.join(todo_lines) + '\n'
+                            script_path = os.path.join(repo_path, '.git', 'rebase-todo-script.sh')
+                            
+                            logger.info(f"Rebase todo:\n{todo_content}")
+                            
+                            with open(script_path, 'w') as f:
+                                f.write(f'''#!/bin/bash
+cat > "$1" << 'REBASE_TODO'
+{todo_content}REBASE_TODO
+''')
+                            os.chmod(script_path, 0o755)
+                            
+                            # Run interactive rebase with our custom todo generator
+                            env = os.environ.copy()
+                            env['GIT_SEQUENCE_EDITOR'] = script_path
+                            
+                            logger.info(f"Running interactive rebase onto origin/{destination_branch}")
+                            stdout, stderr, returncode = await run_git_command(
+                                ["git", "rebase", "-i", f"origin/{destination_branch}"],
+                                repo_path,
+                                env=env
+                            )
+                            
+                            logger.info(f"Rebase result: returncode={returncode}, stdout={stdout}, stderr={stderr}")
+                            
+                            if returncode != 0:
+                                # Abort the rebase
+                                await run_git_command(["git", "rebase", "--abort"], repo_path)
+                                await cleanup_task_workspace(self.user_id, task_id, repo_slug)
+                                error_msg = stderr or stdout or "Unknown error during interactive rebase"
+                                logger.error(f"Interactive squash failed: {error_msg}")
+                                return RebaseResult(
+                                    success=False,
+                                    message=f"Interactive squash failed: {error_msg}",
+                                    error=error_msg
+                                )
+                            
+                            # Now amend the squashed commit with the new message
+                            if squash_message:
+                                logger.info("Amending commit message")
+                                stdout, stderr, returncode = await run_git_command(
+                                    ["git", "commit", "--amend", "-m", squash_message],
+                                    repo_path
+                                )
+                                
+                                if returncode != 0:
+                                    await cleanup_task_workspace(self.user_id, task_id, repo_slug)
+                                    error_msg = stderr or stdout or "Failed to amend commit"
+                                    logger.error(f"Amend failed: {error_msg}")
+                                    return RebaseResult(
+                                        success=False,
+                                        message=f"Failed to update commit message: {error_msg}",
+                                        error=error_msg
+                                    )
+                            
+                            # Force push
+                            logger.info(f"Force pushing to origin/{source_branch}")
+                            stdout, stderr, returncode = await run_git_command(
+                                ["git", "push", "--force-with-lease", "origin", source_branch],
+                                repo_path
+                            )
+                            
+                            if returncode != 0:
+                                await cleanup_task_workspace(self.user_id, task_id, repo_slug)
+                                error_msg = stderr or stdout or "Push failed"
+                                logger.error(f"Push failed: {error_msg}")
+                                return RebaseResult(
+                                    success=False,
+                                    message=f"Push failed: {error_msg}",
+                                    error=error_msg
+                                )
+                            
+                            # Get new commit hash
+                            stdout, _, _ = await run_git_command(
+                                ["git", "rev-parse", "--short", "HEAD"],
+                                repo_path
+                            )
+                            new_commit_hash = stdout.strip()
+                            
+                            # Cleanup and return success
                             await cleanup_task_workspace(self.user_id, task_id, repo_slug)
                             return RebaseResult(
-                                success=False,
-                                message=f"Squash commit failed: {stderr}",
-                                error=stderr
+                                success=True,
+                                message=f"Successfully squashed {len(selected_hashes)} commits onto {destination_branch}",
+                                new_commit_hash=new_commit_hash
                             )
                 
                 # Rebase onto destination
@@ -782,10 +927,13 @@ class RebaseService:
         self,
         repo_slug: str,
         pr_id: int,
-        squash_message: str
+        squash_message: str,
+        commit_hashes: Optional[List[str]] = None
     ) -> RebaseResult:
         """
-        Squash all commits and rebase onto destination.
+        Squash selected commits and rebase onto destination.
+        If commit_hashes is provided, only those commits will be squashed.
+        Otherwise, all commits will be squashed.
         """
         try:
             pr_details = await self.bitbucket.get_pr_details(repo_slug, pr_id)
@@ -803,7 +951,8 @@ class RebaseService:
                 source_branch,
                 destination_branch,
                 squash=True,
-                squash_message=squash_message
+                squash_message=squash_message,
+                squash_commit_hashes=commit_hashes
             )
         except Exception as e:
             logger.error(f"Squash rebase failed for {repo_slug} PR #{pr_id}: {e}")
