@@ -693,7 +693,27 @@ class RebaseService:
                     ]
                     commit_count = len(all_commit_hashes)
 
-                    if commit_count > 1:
+                    if commit_count == 0:
+                        # No commits to squash - branch is already up to date
+                        await cleanup_task_workspace(
+                            self.user_id, task_id, repo_slug
+                        )
+                        return RebaseResult(
+                            success=False,
+                            message="No commits to squash - branch is already up to date with destination",
+                            error="No commits found",
+                        )
+                    elif commit_count == 1:
+                        # Only one commit - nothing to squash
+                        await cleanup_task_workspace(
+                            self.user_id, task_id, repo_slug
+                        )
+                        return RebaseResult(
+                            success=False,
+                            message="Cannot squash - only 1 commit found. At least 2 commits are required to squash.",
+                            error="Not enough commits to squash",
+                        )
+                    elif commit_count > 1:
                         # Check if we're squashing all commits or just selected ones
                         selected_hashes = (
                             set(squash_commit_hashes)

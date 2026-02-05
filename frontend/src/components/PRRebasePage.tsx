@@ -370,6 +370,20 @@ function PRCard({ pr, builds, onRebase, onSyncMain, onSquash, isLoading, isChain
               <span className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>Pipelines:</span>
               {builds.map((build, index) => {
                 const style = getBuildStatusStyle(build.state);
+                
+                // Extract job name from URL if available (e.g., /job/unit-tests/123 -> "unit-tests")
+                let displayName = build.name;
+                if (build.url) {
+                  const jobMatch = build.url.match(/\/job\/([^\/]+)/);
+                  if (jobMatch && jobMatch[1]) {
+                    displayName = jobMatch[1].replace(/-/g, ' ').replace(/_/g, ' ');
+                    // Capitalize first letter of each word
+                    displayName = displayName.split(' ').map(word => 
+                      word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()
+                    ).join(' ');
+                  }
+                }
+                
                 return (
                   <a
                     key={build.key || index}
@@ -384,10 +398,10 @@ function PRCard({ pr, builds, onRebase, onSyncMain, onSquash, isLoading, isChain
                       textDecoration: 'none',
                       boxShadow: `0 2px 8px ${style.border}`,
                     }}
-                    title={build.description || `${build.name} - Click to open in Jenkins`}
+                    title={build.description || `${displayName} - Click to open in Jenkins`}
                   >
                     <BuildStatusIcon state={build.state} />
-                    <span>{build.name}</span>
+                    <span>{displayName}</span>
                     <svg className="w-3 h-3 opacity-70" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
                     </svg>
@@ -442,7 +456,7 @@ function PRCard({ pr, builds, onRebase, onSyncMain, onSquash, isLoading, isChain
           <button
             onClick={() => onSyncMain(pr)}
             disabled={isLoading || pr.rebase_status.in_progress || isSyncing}
-            className="px-3 py-1.5 text-xs font-semibold rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+            className="px-3 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             style={{
               background: isSyncing 
                 ? 'rgba(59, 130, 246, 0.2)' 
@@ -472,7 +486,7 @@ function PRCard({ pr, builds, onRebase, onSyncMain, onSquash, isLoading, isChain
           <button
             onClick={() => onRebase(pr)}
             disabled={isLoading || !needsRebase || pr.rebase_status.in_progress}
-            className="px-3 py-1.5 text-xs font-semibold rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+            className="px-3 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             style={{
               background: 'rgba(255, 255, 255, 0.06)',
               color: 'var(--text-secondary)',
@@ -498,7 +512,7 @@ function PRCard({ pr, builds, onRebase, onSyncMain, onSquash, isLoading, isChain
           <button
             onClick={() => onSquash(pr)}
             disabled={isLoading || pr.rebase_status.in_progress}
-            className="px-3 py-1.5 text-xs font-semibold rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+            className="px-3 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             style={{
               background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)',
               color: 'white',
