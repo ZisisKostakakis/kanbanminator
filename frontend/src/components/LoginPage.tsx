@@ -1,9 +1,51 @@
+import { useEffect } from 'react';
 import { getLoginUrl } from '../api';
 
 export function LoginPage() {
+  const isDemoMode = import.meta.env.VITE_DEMO_MODE === 'true';
+
+  useEffect(() => {
+    // In demo mode, auto-redirect to app
+    if (isDemoMode) {
+      const timer = setTimeout(() => {
+        window.history.pushState({}, '', '/');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      }, 1000);
+      return () => clearTimeout(timer);
+    }
+  }, [isDemoMode]);
+
   const handleLogin = () => {
     window.location.href = getLoginUrl();
   };
+
+  // Demo mode: show loading message
+  if (isDemoMode) {
+    return (
+      <div className="min-h-screen bg-gray-900 flex items-center justify-center">
+        <div className="bg-gray-800 rounded-xl shadow-2xl p-8 max-w-md w-full mx-4">
+          <div className="text-center">
+            <div className="mb-6">
+              <img
+                src="/kanbanminator-icon.png"
+                alt="Kanbanminator"
+                className="w-20 h-20 mx-auto"
+              />
+            </div>
+            <h1 className="text-3xl font-bold text-white mb-2">
+              Kanbanminator
+            </h1>
+            <p className="text-yellow-400 mb-8">
+              🎭 Exploring Demo Mode
+            </p>
+            <div className="animate-pulse text-gray-400">
+              Loading demo environment...
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-gray-900 flex items-center justify-center">
@@ -17,7 +59,7 @@ export function LoginPage() {
               className="w-20 h-20 mx-auto"
             />
           </div>
-          
+
           {/* Title */}
           <h1 className="text-3xl font-bold text-white mb-2">
             Kanbanminator

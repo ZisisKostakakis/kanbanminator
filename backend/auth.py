@@ -99,13 +99,19 @@ async def get_current_user(
     Get the current authenticated user from the JWT token.
     Raises HTTPException if not authenticated.
     """
+    from settings import is_demo_mode
+
+    # Demo mode: bypass authentication
+    if is_demo_mode():
+        return get_demo_user(db)
+
     if not credentials:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Not authenticated",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    
+
     payload = decode_access_token(credentials.credentials)
     if not payload:
         raise HTTPException(
@@ -113,17 +119,17 @@ async def get_current_user(
             detail="Invalid or expired token",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    
+
     user_id = payload.get("sub")
     user = db.query(User).filter(User.id == user_id).first()
-    
+
     if not user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User not found",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    
+
     return user
 
 
@@ -135,13 +141,19 @@ async def get_current_user_optional(
     Get the current user if authenticated, otherwise return None.
     Used for endpoints that work with or without authentication.
     """
+    from settings import is_demo_mode
+
+    # Demo mode: return demo user
+    if is_demo_mode():
+        return get_demo_user(db)
+
     if not credentials:
         return None
-    
+
     payload = decode_access_token(credentials.credentials)
     if not payload:
         return None
-    
+
     user_id = payload.get("sub")
     return db.query(User).filter(User.id == user_id).first()
 
@@ -181,6 +193,29 @@ def create_default_quick_replies(db: Session, user_id: str) -> None:
         db.add(quick_reply)
     db.commit()
     logger.info(f"Created default quick replies for user {user_id}")
+
+
+def get_demo_user(db: Session) -> User:
+    """Get or create the demo user for demo mode."""
+    demo_email = "demo@kanbanminator.app"
+    demo_user = db.query(User).filter(User.email == demo_email).first()
+
+    if not demo_user:
+        demo_user = User(
+            id="demo-user-id",
+            google_id="demo-google-id",
+            email=demo_email,
+            name="Demo User",
+            picture=None,
+        )
+        db.add(demo_user)
+        db.commit()
+        db.refresh(demo_user)
+
+        # Create default quick replies
+        create_default_quick_replies(db, demo_user.id)
+
+    return demo_user
 
 
 class EmailNotAllowedError(Exception):

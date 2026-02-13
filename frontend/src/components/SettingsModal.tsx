@@ -26,15 +26,16 @@ import {
 type TabId = 'sync' | 'repositories' | 'quick-replies' | 'display' | 'account';
 
 export function SettingsModal() {
-  const { 
-    isSettingsOpen, 
-    setSettingsOpen, 
-    settings, 
+  const {
+    isSettingsOpen,
+    setSettingsOpen,
+    settings,
     updateSettings,
     syncStatus,
     refreshSyncStatus,
   } = useApp();
   const { user } = useAuth();
+  const isDemoMode = import.meta.env.VITE_DEMO_MODE === 'true';
 
   const [activeTab, setActiveTab] = useState<TabId>('sync');
   const [config, setConfig] = useState<AppConfig | null>(null);
@@ -827,12 +828,13 @@ export function SettingsModal() {
                     </div>
                     
                     {/* Bitbucket Connection */}
-                    <div>
-                      <h3 className="text-sm font-semibold mb-4" style={{ color: 'var(--text-primary)' }}>
-                        Bitbucket Connection
-                      </h3>
-                      
-                      <div className="p-4 rounded-lg" style={{ background: 'var(--bg-tertiary)' }}>
+                    {!isDemoMode && (
+                      <div>
+                        <h3 className="text-sm font-semibold mb-4" style={{ color: 'var(--text-primary)' }}>
+                          Bitbucket Connection
+                        </h3>
+
+                        <div className="p-4 rounded-lg" style={{ background: 'var(--bg-tertiary)' }}>
                         {bitbucketStatus?.connected ? (
                           <>
                             <div className="flex items-center gap-3 mb-3">
@@ -914,7 +916,21 @@ export function SettingsModal() {
                         )}
                       </div>
                     </div>
-                    
+                    )}
+
+                    {/* Demo Mode Notice */}
+                    {isDemoMode && (
+                      <div className="p-4 rounded-lg" style={{ background: 'rgba(251, 191, 36, 0.15)', border: '1px solid rgba(251, 191, 36, 0.3)' }}>
+                        <div className="flex items-center gap-2 mb-2">
+                          <span className="text-xl">🎭</span>
+                          <h3 className="text-sm font-semibold" style={{ color: '#fbbf24' }}>Demo Mode</h3>
+                        </div>
+                        <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                          You're exploring a fully interactive demo. All data is simulated and no external services are connected.
+                        </p>
+                      </div>
+                    )}
+
                     {/* Sign Out */}
                     <div className="pt-4" style={{ borderTop: '1px solid var(--border-subtle)' }}>
                       <button

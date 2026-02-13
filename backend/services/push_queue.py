@@ -346,9 +346,24 @@ class PushQueueService:
     
     async def _process_item(self, item: QueueItem) -> None:
         """Process a single queue item."""
+        from settings import is_demo_mode
+
         if not self._process_callback:
             raise RuntimeError("Process callback not set")
-        
+
+        # Demo mode: simulate instant processing
+        if is_demo_mode():
+            await self._update_item_status(item, QueueItemStatus.COMMITTING)
+            await asyncio.sleep(0.5)
+            await self._update_item_status(item, QueueItemStatus.RESOLVING)
+            await asyncio.sleep(0.3)
+            await self._update_item_status(
+                item,
+                QueueItemStatus.COMPLETED,
+                commit_hash="demo_commit_" + item.task_id[-8:],
+            )
+            return
+
         # Status callback for granular updates
         async def status_callback(status: str, **kwargs):
             status_map = {
@@ -359,7 +374,7 @@ class PushQueueService:
             }
             if status in status_map:
                 await self._update_item_status(item, status_map[status], **kwargs)
-        
+
         # Call the process callback
         result = await self._process_callback(
             item.task_id,

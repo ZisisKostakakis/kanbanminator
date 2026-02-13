@@ -290,19 +290,29 @@ async def clone_repository(
     """
     Clone a repository to the user's workspace using their Bitbucket OAuth token.
     Falls back to legacy app password credentials for local development.
-    
+
     Args:
         db: Database session
         user: User model instance
         repo_slug: The repository slug to clone
         force: If True, delete and re-clone if exists
-        
+
     Returns:
         Path to the cloned repository
-        
+
     Raises:
         WorkspaceError: If cloning fails
     """
+    from settings import is_demo_mode
+
+    # Demo mode: skip cloning, return fake path
+    if is_demo_mode():
+        user_id = str(user.id)
+        await ensure_workspace_exists(user_id)
+        repo_path = get_repo_path(user_id, repo_slug)
+        repo_path.mkdir(parents=True, exist_ok=True)
+        return repo_path
+
     user_id = str(user.id)
     
     # Ensure workspace exists
@@ -577,13 +587,20 @@ async def push_changes(
 ) -> None:
     """
     Push changes to the remote repository.
-    
+
     Args:
         db: Database session
         user: User model instance
         repo_slug: The repository slug
         branch: The branch to push
     """
+    from settings import is_demo_mode
+
+    # Demo mode: skip push
+    if is_demo_mode():
+        logger.info(f"Demo mode: skipping push for {repo_slug}/{branch}")
+        return
+
     user_id = str(user.id)
     repo_path = get_repo_path(user_id, repo_slug)
     

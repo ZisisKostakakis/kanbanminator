@@ -89,7 +89,20 @@ def _run_migrations():
 
 def init_db():
     """Initialize database tables."""
-    # Import settings to ensure the table is created
     from settings import Setting  # noqa: F401
+
     Base.metadata.create_all(bind=engine)
     _run_migrations()
+
+    # Seed demo tasks in demo mode (import here to avoid circular imports)
+    from settings import is_demo_mode
+    if is_demo_mode():
+        from models import seed_demo_tasks
+        from auth import get_demo_user
+
+        db = SessionLocal()
+        try:
+            demo_user = get_demo_user(db)
+            seed_demo_tasks(db, demo_user.id)
+        finally:
+            db.close()

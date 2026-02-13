@@ -377,10 +377,10 @@ class AgentTrigger:
     ) -> dict:
         """
         Trigger Cursor Agent CLI to fix code based on PR comment.
-        
+
         Uses a clean clone of the repository to avoid uncommitted changes
         and other conflicts. Each task gets its own isolated workspace.
-        
+
         Args:
             repo_slug: Repository slug
             pr_id: Pull request ID
@@ -392,9 +392,29 @@ class AgentTrigger:
             progress_callback: Optional async callback(stage: str, percent: int) for progress updates
             task_id: Unique task identifier for creating isolated workspace
             log_callback: Optional async callback(line: str, stream_type: str) for streaming agent logs
-        
+
         Returns dict with proposed changes including the diff.
         """
+        from settings import is_demo_mode
+
+        # Demo mode: return mock response
+        if is_demo_mode():
+            if progress_callback:
+                await progress_callback("processing", 50)
+            import asyncio
+            await asyncio.sleep(2)  # Simulate processing
+            if progress_callback:
+                await progress_callback("completed", 100)
+
+            return {
+                "type": "code_fix",
+                "status": "ready",
+                "stage": "completed",
+                "progress": 100,
+                "diff": "--- a/src/validation.py\n+++ b/src/validation.py\n@@ -10,7 +10,12 @@\n def validate_email(email: str) -> bool:\n-    return '@' in email\n+    if not email or not isinstance(email, str):\n+        return False\n+    if '@' not in email:\n+        return False\n+    local, domain = email.rsplit('@', 1)\n+    return len(local) > 0 and '.' in domain",
+                "message": "Added robust email validation with error handling.",
+                "files_changed": [file_path or "src/validation.py"],
+            }
         # Generate task_id if not provided (for backwards compatibility)
         if not task_id:
             task_id = f"pr{pr_id}_comment{comment_id}"
@@ -860,16 +880,33 @@ Focus on making clean, minimal changes that directly address the feedback. Do no
     ) -> dict:
         """
         Draft a rejection response for a PR comment using cursor-agent CLI.
-        
+
         Args:
             progress_callback: Optional async callback(stage: str, percent: int) for progress updates
-        
+
         Returns dict with rejection message draft.
         """
+        from settings import is_demo_mode
+
+        # Demo mode: return mock response
+        if is_demo_mode():
+            if progress_callback:
+                await progress_callback("processing", 50)
+            import asyncio
+            await asyncio.sleep(1.5)  # Simulate processing
+            if progress_callback:
+                await progress_callback("completed", 100)
+
+            return {
+                "type": "rejection",
+                "status": "ready",
+                "draft_message": "Thanks for the suggestion! However, this pattern is intentional for backwards compatibility with our legacy API. The simpler validation is sufficient for our use case and adding complexity here would make it harder to maintain. Let me know if you have concerns about specific edge cases.",
+            }
+
         # Report progress: analyzing context
         if progress_callback:
             await progress_callback("analyzing_context", 20)
-        
+
         # Report progress: generating response
         if progress_callback:
             await progress_callback("generating_fix", 40)
@@ -1205,23 +1242,34 @@ Write ONLY the reply text, no explanation or markdown formatting. Keep it profes
     ) -> dict:
         """
         Sync a PR branch with main/destination branch using cursor-agent.
-        
+
         Creates a clean workspace, uses cursor-agent to perform the rebase,
         handles any conflicts intelligently, and pushes the result.
-        
+
         Args:
             repo_slug: Repository slug
             pr_id: Pull request ID
             progress_callback: Optional async callback(stage: str, percent: int) for progress updates
             log_callback: Optional async callback(line: str, stream_type: str) for streaming agent logs
-            
+
         Returns:
             Dict with sync result including success status and any error messages
         """
+        from settings import is_demo_mode
+
+        # Demo mode: return mock success
+        if is_demo_mode():
+            if progress_callback:
+                await progress_callback("completed", 100)
+            return {
+                "success": True,
+                "message": "Branch synced successfully",
+            }
+
         # Generate a unique task_id for this sync operation
         import uuid
         task_id = f"sync_main_pr{pr_id}_{uuid.uuid4().hex[:8]}"
-        
+
         # Report progress: starting
         if progress_callback:
             await progress_callback("starting", 5)

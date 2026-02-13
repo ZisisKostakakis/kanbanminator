@@ -39,24 +39,30 @@ class BitbucketOAuthError(Exception):
 def get_authorization_url(state: Optional[str] = None) -> str:
     """
     Generate the Bitbucket OAuth authorization URL.
-    
+
     Args:
         state: Optional state parameter for CSRF protection
-        
+
     Returns:
         The URL to redirect the user to for authorization
     """
+    from settings import is_demo_mode
+
+    # Demo mode: return dummy URL
+    if is_demo_mode():
+        return "https://demo.kanbanminator.app/demo-oauth"
+
     if not BITBUCKET_CLIENT_ID:
         raise BitbucketOAuthError("Bitbucket OAuth not configured. Set BITBUCKET_CLIENT_ID.")
-    
+
     params = {
         "client_id": BITBUCKET_CLIENT_ID,
         "response_type": "code",
     }
-    
+
     if state:
         params["state"] = state
-    
+
     query_string = "&".join(f"{k}={v}" for k, v in params.items())
     return f"{BITBUCKET_AUTH_URL}?{query_string}"
 
@@ -64,16 +70,27 @@ def get_authorization_url(state: Optional[str] = None) -> str:
 async def exchange_code_for_tokens(code: str) -> dict:
     """
     Exchange the authorization code for access and refresh tokens.
-    
+
     Args:
         code: The authorization code from the OAuth callback
-        
+
     Returns:
         Dict containing access_token, refresh_token, expires_in, etc.
     """
+    from settings import is_demo_mode
+
+    # Demo mode: return fake tokens
+    if is_demo_mode():
+        return {
+            "access_token": "demo_access_token",
+            "refresh_token": "demo_refresh_token",
+            "expires_in": 7200,
+            "token_type": "bearer",
+        }
+
     if not BITBUCKET_CLIENT_ID or not BITBUCKET_CLIENT_SECRET:
         raise BitbucketOAuthError("Bitbucket OAuth not configured.")
-    
+
     async with httpx.AsyncClient() as client:
         response = await client.post(
             BITBUCKET_TOKEN_URL,
@@ -202,20 +219,26 @@ def clear_bitbucket_tokens(db: Session, user: User) -> None:
 async def get_valid_access_token(db: Session, user: User) -> Optional[str]:
     """
     Get a valid Bitbucket access token for the user, refreshing if necessary.
-    
+
     Args:
         db: Database session
         user: User model instance
-        
+
     Returns:
         Valid access token, or None if not connected
-        
+
     Raises:
         BitbucketOAuthError: If token refresh fails
     """
+    from settings import is_demo_mode
+
+    # Demo mode: return fake token
+    if is_demo_mode():
+        return "demo_access_token"
+
     if not user.bitbucket_access_token:
         return None
-    
+
     # Check if token needs refresh
     needs_refresh = (
         not user.bitbucket_token_expires_at or

@@ -16,8 +16,21 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const isDemoMode = import.meta.env.VITE_DEMO_MODE === 'true';
 
   const refreshUser = async () => {
+    // Demo mode: set mock user immediately
+    if (isDemoMode) {
+      setUser({
+        id: 'demo-user-id',
+        name: 'Demo User',
+        email: 'demo@kanbanminator.app',
+        bitbucket_connected: false,
+      });
+      setIsLoading(false);
+      return;
+    }
+
     const token = getAuthToken();
     if (!token) {
       setUser(null);

@@ -8,6 +8,7 @@ from sqlalchemy import Column, String, Text, DateTime
 from sqlalchemy.sql import func
 from database import Base, SessionLocal
 import json
+import os
 from typing import Any, Optional
 
 
@@ -96,3 +97,9 @@ def update_settings(updates: dict[str, Any]) -> dict[str, Any]:
         if key in DEFAULT_SETTINGS:  # Only allow known settings
             Setting.set(key, value)
     return get_all_settings()
+
+
+# Demo mode configuration
+def is_demo_mode() -> bool:
+    """Check if application is running in demo mode."""
+    return os.getenv("DEMO_MODE", "").lower() in ("true", "1", "yes")

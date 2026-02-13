@@ -283,11 +283,12 @@ export function AppProvider({ children }: AppProviderProps) {
     }));
   }, []);
   
-  // Note: PR data is NOT loaded automatically on mount.
-  // It should only be fetched when:
-  // 1. Auto-sync interval triggers (handled by backend WebSocket sync_complete event)
-  // 2. User manually clicks the sync/refresh button
-  
+  // Load PR data on mount when authenticated
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    refreshPRData();
+  }, [isAuthenticated, refreshPRData]);
+
   // WebSocket for PR data sync (same as tasks)
   useEffect(() => {
     if (!isAuthenticated) return;

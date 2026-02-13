@@ -259,6 +259,10 @@ async def bitbucket_connect(
     Initiate Bitbucket OAuth flow.
     Returns the authorization URL to redirect the user to.
     """
+    from settings import is_demo_mode
+    if is_demo_mode():
+        return {"authorization_url": "#demo-mode"}
+
     if not is_bitbucket_oauth_configured():
         raise HTTPException(
             status_code=500,
@@ -321,6 +325,10 @@ async def bitbucket_disconnect(
     """
     Disconnect Bitbucket account by clearing stored tokens.
     """
+    from settings import is_demo_mode
+    if is_demo_mode():
+        return {"success": True, "message": "Bitbucket account disconnected (demo)"}
+
     if not current_user.is_bitbucket_connected:
         raise HTTPException(status_code=400, detail="Bitbucket account not connected")
     
@@ -335,6 +343,15 @@ async def bitbucket_status(
     """
     Get the current Bitbucket connection status.
     """
+    from settings import is_demo_mode
+    if is_demo_mode():
+        return {
+            "connected": True,
+            "username": "demo-user",
+            "account_id": "demo-account-id",
+            "oauth_configured": True,
+        }
+
     return {
         "connected": current_user.is_bitbucket_connected,
         "username": current_user.bitbucket_username,
@@ -442,6 +459,10 @@ async def apply_quick_reply(
     db: Session = Depends(get_db),
 ):
     """Apply a quick reply to a task."""
+    from settings import is_demo_mode
+    if is_demo_mode():
+        return {"success": True, "message": "Quick reply applied (demo)"}
+
     # Get the quick reply
     quick_reply = db.query(QuickReply).filter(
         QuickReply.id == reply_id,
@@ -486,6 +507,10 @@ async def post_custom_reply(
     Post a custom reply to a comment without accepting or rejecting.
     This allows replying to a comment while keeping the task in its current status.
     """
+    from settings import is_demo_mode
+    if is_demo_mode():
+        return {"success": True, "message": "Custom reply sent (demo)"}
+
     # Get the task
     task = db.query(Task).filter(Task.id == task_id, Task.user_id == current_user.id).first()
     if not task:
@@ -632,18 +657,30 @@ async def accept_task(
     Accept a comment and trigger AI agent to apply fix.
     Moves task from Todo to In Progress.
     """
+    from settings import is_demo_mode
+    if is_demo_mode():
+        task = db.query(Task).filter(Task.id == task_id, Task.user_id == current_user.id).first()
+        if not task:
+            raise HTTPException(status_code=404, detail="Task not found")
+        task.record_state_change(ModelTaskStatus.IN_PROGRESS.value, trigger="accept")
+        task.action_type = ModelActionType.ACCEPT.value
+        db.commit()
+        await broadcast_update("task_updated", task.to_dict())
+        background_tasks.add_task(_demo_simulate_accept, task_id)
+        return task.to_dict()
+
     task = db.query(Task).filter(Task.id == task_id, Task.user_id == current_user.id).first()
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
-    
+
     if task.status != ModelTaskStatus.TODO.value:
         raise HTTPException(status_code=400, detail="Task must be in Todo status")
-    
+
     # Update task status with history tracking
     task.record_state_change(ModelTaskStatus.IN_PROGRESS.value, trigger="accept")
     task.action_type = ModelActionType.ACCEPT.value
     db.commit()
-    
+
     # Trigger AI agent in background
     background_tasks.add_task(
         process_accept_task,
@@ -667,18 +704,30 @@ async def reject_task(
     Reject a comment and trigger AI agent to draft rejection response.
     Moves task from Todo to In Progress.
     """
+    from settings import is_demo_mode
+    if is_demo_mode():
+        task = db.query(Task).filter(Task.id == task_id, Task.user_id == current_user.id).first()
+        if not task:
+            raise HTTPException(status_code=404, detail="Task not found")
+        task.record_state_change(ModelTaskStatus.IN_PROGRESS.value, trigger="reject")
+        task.action_type = ModelActionType.REJECT.value
+        db.commit()
+        await broadcast_update("task_updated", task.to_dict())
+        background_tasks.add_task(_demo_simulate_reject, task_id)
+        return task.to_dict()
+
     task = db.query(Task).filter(Task.id == task_id, Task.user_id == current_user.id).first()
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
-    
+
     if task.status != ModelTaskStatus.TODO.value:
         raise HTTPException(status_code=400, detail="Task must be in Todo status")
-    
+
     # Update task status with history tracking
     task.record_state_change(ModelTaskStatus.IN_PROGRESS.value, trigger="reject")
     task.action_type = ModelActionType.REJECT.value
     db.commit()
-    
+
     # Trigger AI agent in background
     background_tasks.add_task(
         process_reject_task,
@@ -702,13 +751,23 @@ async def approve_task(
     Adds task to the push queue for sequential processing.
     Moves task from Review to Done when completed.
     """
+    from settings import is_demo_mode
+    if is_demo_mode():
+        task = db.query(Task).filter(Task.id == task_id, Task.user_id == current_user.id).first()
+        if not task:
+            raise HTTPException(status_code=404, detail="Task not found")
+        task.record_state_change(ModelTaskStatus.DONE.value, trigger="approve")
+        db.commit()
+        await broadcast_update("task_updated", task.to_dict())
+        return task.to_dict()
+
     task = db.query(Task).filter(Task.id == task_id, Task.user_id == current_user.id).first()
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
-    
+
     if task.status != ModelTaskStatus.REVIEW.value:
         raise HTTPException(status_code=400, detail="Task must be in Review status")
-    
+
     # Get branch name - required for queue key
     branch = task.pr_branch
     if not branch:
@@ -723,7 +782,7 @@ async def approve_task(
         except Exception as e:
             import logging
             logging.warning(f"Could not get branch for task {task_id}: {e}")
-    
+
     if not branch:
         raise HTTPException(status_code=400, detail="Could not determine PR branch")
     
@@ -939,14 +998,42 @@ async def get_pr_metadata():
     """
     Get PR metadata including conflict status and chain information.
     Returns a dict mapping {repo_slug}_{pr_id} to metadata.
-    
+
     Uses cached data from the last sync when available (within 30s TTL).
     This significantly reduces API calls since metadata is fetched during sync.
     """
     import logging
     from datetime import datetime, timedelta
+    from settings import is_demo_mode
     logger = logging.getLogger(__name__)
-    
+
+    # Demo mode: return mock metadata
+    if is_demo_mode():
+        return {
+            "myapp_123": {
+                "has_conflicts": False,
+                "source_branch": "feature/user-profile",
+                "destination_branch": "main",
+                "is_chained": False,
+                "chain_position": 1,
+                "chain_total": 1,
+                "depends_on": [],
+                "depended_by": [],
+                "is_authored_by_user": True,
+            },
+            "myapp_124": {
+                "has_conflicts": False,
+                "source_branch": "feature/password-reset",
+                "destination_branch": "main",
+                "is_chained": False,
+                "chain_position": 1,
+                "chain_total": 1,
+                "depends_on": [],
+                "depended_by": [],
+                "is_authored_by_user": True,
+            },
+        }
+
     # Use cached results if available and recent (within 30 seconds)
     if _cached_sync_results["last_sync"]:
         cache_age = datetime.now() - _cached_sync_results["last_sync"]
@@ -1017,14 +1104,38 @@ async def get_builds(db: Session = Depends(get_db)):
     """
     Get build statuses for all PRs with active tasks.
     Returns a dict mapping {repo_slug}_{pr_id} to list of build statuses.
-    
+
     Uses cached data from the last sync when available (within 30s TTL).
     This significantly reduces API calls since builds are fetched during sync.
     """
     import logging
     from datetime import datetime, timedelta
+    from settings import is_demo_mode
     logger = logging.getLogger(__name__)
-    
+
+    # Demo mode: return mock build statuses
+    if is_demo_mode():
+        return {
+            "myapp_123": [
+                {
+                    "key": "ci-build",
+                    "name": "CI Build",
+                    "state": "SUCCESSFUL",
+                    "url": "https://demo.example.com/builds/123",
+                    "description": "All checks passed",
+                }
+            ],
+            "myapp_124": [
+                {
+                    "key": "ci-build",
+                    "name": "CI Build",
+                    "state": "INPROGRESS",
+                    "url": "https://demo.example.com/builds/124",
+                    "description": "Running tests...",
+                }
+            ],
+        }
+
     # Use cached results if available and recent (within 30 seconds)
     if _cached_sync_results["last_sync"]:
         cache_age = datetime.now() - _cached_sync_results["last_sync"]
@@ -1068,6 +1179,17 @@ async def trigger_sync(
     current_user: User = Depends(get_current_user),
 ):
     """Manually trigger a sync with Bitbucket to fetch new comments for the current user."""
+    from settings import is_demo_mode
+
+    if is_demo_mode():
+        # Send sync_complete event to stop spinner in frontend
+        await broadcast_update("sync_complete", {
+            "new_tasks": 0,
+            "updated_tasks": 0,
+            "resolved_tasks": 0,
+        })
+        return {"success": True, "message": "Demo data already loaded"}
+
     background_tasks.add_task(sync_bitbucket_comments, current_user.id)
     return {"success": True, "message": "Sync triggered"}
 
@@ -1136,9 +1258,17 @@ async def get_config():
     - repositories: List of repositories being monitored
     - author_filter: The configured author filter for PRs
     """
-    from settings import get_all_settings
+    from settings import get_all_settings, is_demo_mode
     settings = get_all_settings()
-    
+
+    if is_demo_mode():
+        return {
+            "repositories": ["myapp", "backend"],
+            "author_filter": "demo-user",
+            "available_repositories": ["myapp", "backend", "frontend", "infra"],
+            "config_help": "Set BITBUCKET_REPOSITORIES env var to customize (comma-separated list)",
+        }
+
     return {
         "repositories": settings.get("repositories") or REPOSITORIES,
         "author_filter": settings.get("author_filter") or PR_AUTHOR_FILTER,
@@ -1162,12 +1292,20 @@ async def get_repos_status():
     Returns connection status, open PR count, and last sync info per repo.
     """
     import logging
-    from settings import get_all_settings
+    from settings import get_all_settings, is_demo_mode
     logger = logging.getLogger(__name__)
-    
+
+    if is_demo_mode():
+        return {
+            "myapp": {"connected": True, "open_prs": 3, "last_sync": None},
+            "backend": {"connected": True, "open_prs": 3, "last_sync": None},
+            "frontend": {"connected": True, "open_prs": 1, "last_sync": None},
+            "infra": {"connected": True, "open_prs": 0, "last_sync": None},
+        }
+
     settings = get_all_settings()
     repos = settings.get("repositories") or REPOSITORIES
-    
+
     status: dict = {}
     sync_service = BitbucketSyncService()
     
@@ -1224,7 +1362,12 @@ async def get_sync_config():
 @app.put("/api/sync/config")
 async def update_sync_config(config: dict):
     """Update sync configuration and restart scheduler if needed."""
-    from settings import set_setting, get_setting
+    from settings import set_setting, get_setting, is_demo_mode
+    if is_demo_mode():
+        return {
+            "sync_enabled": config.get("sync_enabled", False),
+            "sync_interval_minutes": config.get("sync_interval_minutes", 5),
+        }
     
     if "sync_enabled" in config:
         set_setting("sync_enabled", config["sync_enabled"])
@@ -1255,14 +1398,45 @@ async def bulk_action(
     
     Actions: accept, reject, approve, move_to_comments, move_to_todo, archive, ignore, unignore
     """
+    from settings import is_demo_mode as _is_demo_mode
     task_ids = request.get("task_ids", [])
     action = request.get("action", "")
     custom_instructions = request.get("custom_instructions")
     reason = request.get("reason")
     commit_message = request.get("commit_message")
-    
+
     if not task_ids or not action:
         raise HTTPException(status_code=400, detail="task_ids and action are required")
+
+    if _is_demo_mode():
+        # In demo mode, simulate bulk state transitions without external calls
+        processed = 0
+        for task_id in task_ids:
+            task = db.query(Task).filter(Task.id == task_id, Task.user_id == current_user.id).first()
+            if not task:
+                continue
+            if action == "accept" and task.status == ModelTaskStatus.TODO.value:
+                task.record_state_change(ModelTaskStatus.IN_PROGRESS.value, trigger="bulk_accept")
+                task.action_type = ModelActionType.ACCEPT.value
+                db.commit()
+                await broadcast_update("task_updated", task.to_dict())
+                background_tasks.add_task(_demo_simulate_accept, task_id)
+            elif action == "reject" and task.status == ModelTaskStatus.TODO.value:
+                task.record_state_change(ModelTaskStatus.IN_PROGRESS.value, trigger="bulk_reject")
+                task.action_type = ModelActionType.REJECT.value
+                db.commit()
+                await broadcast_update("task_updated", task.to_dict())
+                background_tasks.add_task(_demo_simulate_reject, task_id)
+            elif action == "approve" and task.status == ModelTaskStatus.REVIEW.value:
+                task.record_state_change(ModelTaskStatus.DONE.value, trigger="bulk_approve")
+                db.commit()
+                await broadcast_update("task_updated", task.to_dict())
+            elif action in ("move_to_comments", "move_to_todo", "archive", "ignore", "unignore"):
+                # These are pure state transitions, handled below in normal flow
+                pass
+            processed += 1
+        if action not in ("move_to_comments", "move_to_todo", "archive", "ignore", "unignore"):
+            return {"processed": processed, "failed": 0, "errors": []}
     
     processed = 0
     failed = 0
@@ -1411,10 +1585,22 @@ async def retry_task(
     db: Session = Depends(get_db),
 ):
     """Retry a failed task by clearing error and re-triggering the action."""
+    from settings import is_demo_mode
+    if is_demo_mode():
+        task = db.query(Task).filter(Task.id == task_id, Task.user_id == current_user.id).first()
+        if not task:
+            raise HTTPException(status_code=404, detail="Task not found")
+        task.proposed_changes = None
+        task.record_state_change(ModelTaskStatus.IN_PROGRESS.value, trigger="retry")
+        db.commit()
+        await broadcast_update("task_updated", task.to_dict())
+        background_tasks.add_task(_demo_simulate_accept, task_id)
+        return task.to_dict()
+
     task = db.query(Task).filter(Task.id == task_id, Task.user_id == current_user.id).first()
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
-    
+
     # Check if task has an error
     if not task.proposed_changes or not task.proposed_changes.get("error"):
         raise HTTPException(status_code=400, detail="Task has no error to retry")
@@ -1447,13 +1633,25 @@ async def cancel_task(
     db: Session = Depends(get_db),
 ):
     """Cancel an in-progress task and move it back to todo."""
+    from settings import is_demo_mode
+    if is_demo_mode():
+        task = db.query(Task).filter(Task.id == task_id, Task.user_id == current_user.id).first()
+        if not task:
+            raise HTTPException(status_code=404, detail="Task not found")
+        task.proposed_changes = None
+        task.action_type = None
+        task.record_state_change(ModelTaskStatus.TODO.value, trigger="cancel")
+        db.commit()
+        await broadcast_update("task_updated", task.to_dict())
+        return task.to_dict()
+
     task = db.query(Task).filter(Task.id == task_id, Task.user_id == current_user.id).first()
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
-    
+
     if task.status != ModelTaskStatus.IN_PROGRESS.value:
         raise HTTPException(status_code=400, detail="Task is not in progress")
-    
+
     # Cleanup any task workspace that was created
     if task.action_type == ModelActionType.ACCEPT.value:
         try:
@@ -1469,6 +1667,60 @@ async def cancel_task(
     
     await broadcast_update("task_updated", task.to_dict())
     return task.to_dict()
+
+
+# ============== DEMO BACKGROUND TASKS ==============
+
+
+async def _demo_simulate_accept(task_id: str):
+    """Simulate AI agent processing for demo mode - moves task to review with fake diff."""
+    import asyncio
+    from database import SessionLocal
+    db = SessionLocal()
+    try:
+        await asyncio.sleep(3)
+        task = db.query(Task).filter(Task.id == task_id).first()
+        if not task:
+            return
+        for stage, pct in [("Cloning repository...", 20), ("Analysing comment...", 50), ("Applying fix...", 80)]:
+            task.proposed_changes = {"type": "code_fix", "status": "in_progress", "stage": stage, "progress": pct}
+            db.commit()
+            await broadcast_update("task_progress", {"id": task_id, "stage": stage, "progress": pct})
+            await asyncio.sleep(1)
+        task.proposed_changes = {
+            "type": "code_fix",
+            "status": "complete",
+            "diff": "--- a/src/example.py\n+++ b/src/example.py\n@@ -10,7 +10,7 @@\n-    return data\n+    return validated_data",
+            "files_changed": ["src/example.py"],
+            "commit_message": "Fix: address review comment",
+        }
+        task.record_state_change(ModelTaskStatus.REVIEW.value, trigger="agent_complete")
+        db.commit()
+        await broadcast_update("task_updated", task.to_dict())
+    finally:
+        db.close()
+
+
+async def _demo_simulate_reject(task_id: str):
+    """Simulate AI agent drafting rejection for demo mode."""
+    import asyncio
+    from database import SessionLocal
+    db = SessionLocal()
+    try:
+        await asyncio.sleep(2)
+        task = db.query(Task).filter(Task.id == task_id).first()
+        if not task:
+            return
+        task.proposed_changes = {
+            "type": "rejection",
+            "status": "complete",
+            "reply_message": "Thank you for the feedback. After careful consideration, we believe the current implementation is correct because it follows the project's established patterns. The behavior you mentioned is intentional.",
+        }
+        task.record_state_change(ModelTaskStatus.REVIEW.value, trigger="agent_complete")
+        db.commit()
+        await broadcast_update("task_updated", task.to_dict())
+    finally:
+        db.close()
 
 
 # ============== BACKGROUND TASKS ==============
@@ -1933,20 +2185,20 @@ async def process_queued_approval(
 async def sync_bitbucket_comments(user_id: Optional[str] = None):
     """
     Sync with Bitbucket to fetch new unresolved comments and update resolution status.
-    
+
     Uses the unified full_sync() method which fetches all data in a single pass:
     - PR lists (with caching)
     - Comments for user's PRs (includes resolved IDs - no separate API calls needed)
     - Conflict status for user's PRs
     - Build statuses for user's PRs
-    
+
     Also performs:
     - Updates comment content if it changed in Bitbucket
     - Marks tasks as resolved using IDs from the same comment fetch
     - Auto-archives tasks for PRs that are no longer open
-    
+
     Results are cached for /api/pr-metadata and /api/builds to avoid duplicate calls.
-    
+
     Args:
         user_id: The user ID to assign new tasks to. If None, tasks are created without a user.
     """
@@ -1954,10 +2206,16 @@ async def sync_bitbucket_comments(user_id: Optional[str] = None):
     import os
     from datetime import datetime, timedelta
     logger = logging.getLogger(__name__)
-    
+
     from database import SessionLocal
-    from settings import get_all_settings
+    from settings import get_all_settings, is_demo_mode
     db = SessionLocal()
+
+    # Demo mode: skip sync, tasks already seeded
+    if is_demo_mode():
+        logger.info("Demo mode: skipping Bitbucket sync")
+        await broadcast_message({"type": "sync_complete", "data": {"new_tasks": 0, "updated_tasks": 0}})
+        return
     
     try:
         logger.info(f"Starting unified Bitbucket sync for user {user_id}...")
@@ -2262,8 +2520,128 @@ async def get_pull_requests(
     """
     Get all open pull requests for the current user with chain info and rebase status.
     """
+    from settings import is_demo_mode
+
+    if is_demo_mode():
+        default_chain_info = {"is_root": True, "parent_pr_id": None, "child_pr_ids": [], "chain_depth": 0, "chain_id": None}
+        default_rebase_status = {"needs_rebase": False, "behind_count": 0, "has_conflicts": False, "conflict_files": [], "in_progress": False}
+        return [
+            {
+                "id": 123,
+                "repo_slug": "myapp",
+                "workspace": "demo-workspace",
+                "title": "Add user profile validation",
+                "source_branch": "feature/user-profile",
+                "destination_branch": "main",
+                "author": "demo-user",
+                "state": "OPEN",
+                "has_conflicts": False,
+                "chain_info": default_chain_info,
+                "rebase_status": default_rebase_status,
+                "commits": [],
+                "created_on": "2025-01-10T10:00:00Z",
+                "updated_on": "2025-01-12T14:30:00Z",
+            },
+            {
+                "id": 124,
+                "repo_slug": "myapp",
+                "workspace": "demo-workspace",
+                "title": "Implement password reset flow",
+                "source_branch": "feature/password-reset",
+                "destination_branch": "main",
+                "author": "demo-user",
+                "state": "OPEN",
+                "has_conflicts": False,
+                "chain_info": default_chain_info,
+                "rebase_status": {"needs_rebase": True, "behind_count": 3, "has_conflicts": False, "conflict_files": [], "in_progress": False},
+                "commits": [],
+                "created_on": "2025-01-08T09:00:00Z",
+                "updated_on": "2025-01-11T16:00:00Z",
+            },
+            {
+                "id": 125,
+                "repo_slug": "myapp",
+                "workspace": "demo-workspace",
+                "title": "Fix SQL injection vulnerability",
+                "source_branch": "bugfix/sql-injection",
+                "destination_branch": "main",
+                "author": "demo-user",
+                "state": "OPEN",
+                "has_conflicts": True,
+                "chain_info": default_chain_info,
+                "rebase_status": {"needs_rebase": True, "behind_count": 7, "has_conflicts": True, "conflict_files": ["src/database/queries.py"], "in_progress": False},
+                "commits": [],
+                "created_on": "2025-01-05T11:00:00Z",
+                "updated_on": "2025-01-09T13:45:00Z",
+            },
+            {
+                "id": 201,
+                "repo_slug": "backend",
+                "workspace": "demo-workspace",
+                "title": "Add webhook integration",
+                "source_branch": "feature/webhooks",
+                "destination_branch": "main",
+                "author": "demo-user",
+                "state": "OPEN",
+                "has_conflicts": False,
+                "chain_info": default_chain_info,
+                "rebase_status": default_rebase_status,
+                "commits": [],
+                "created_on": "2025-01-13T08:00:00Z",
+                "updated_on": "2025-01-13T08:00:00Z",
+            },
+            {
+                "id": 130,
+                "repo_slug": "myapp",
+                "workspace": "demo-workspace",
+                "title": "Optimize image loading performance",
+                "source_branch": "feature/image-optimization",
+                "destination_branch": "main",
+                "author": "demo-user",
+                "state": "OPEN",
+                "has_conflicts": False,
+                "chain_info": default_chain_info,
+                "rebase_status": {"needs_rebase": True, "behind_count": 2, "has_conflicts": False, "conflict_files": [], "in_progress": False},
+                "commits": [],
+                "created_on": "2025-01-14T09:00:00Z",
+                "updated_on": "2025-01-14T09:00:00Z",
+            },
+            {
+                "id": 202,
+                "repo_slug": "backend",
+                "workspace": "demo-workspace",
+                "title": "Add rate limiting middleware",
+                "source_branch": "feature/rate-limiting",
+                "destination_branch": "main",
+                "author": "demo-user",
+                "state": "OPEN",
+                "has_conflicts": False,
+                "chain_info": default_chain_info,
+                "rebase_status": default_rebase_status,
+                "commits": [],
+                "created_on": "2025-01-15T11:00:00Z",
+                "updated_on": "2025-01-15T11:00:00Z",
+            },
+            {
+                "id": 203,
+                "repo_slug": "backend",
+                "workspace": "demo-workspace",
+                "title": "Migrate to PostgreSQL",
+                "source_branch": "feature/postgres-migration",
+                "destination_branch": "main",
+                "author": "demo-user",
+                "state": "OPEN",
+                "has_conflicts": True,
+                "chain_info": default_chain_info,
+                "rebase_status": {"needs_rebase": True, "behind_count": 12, "has_conflicts": True, "conflict_files": ["src/database/config.py", "src/database/models.py"], "in_progress": False},
+                "commits": [],
+                "created_on": "2024-12-20T10:00:00Z",
+                "updated_on": "2025-01-10T15:00:00Z",
+            },
+        ]
+
     from services.rebase_service import RebaseService
-    
+
     rebase_service = RebaseService(db=db, user=current_user)
     prs = await rebase_service.get_all_prs()
     return prs
@@ -2279,8 +2657,32 @@ async def get_pr_commits(
     """
     Get commits for a specific PR (for squash preview).
     """
+    from settings import is_demo_mode
+
+    if is_demo_mode():
+        return [
+            {
+                "hash": "a1b2c3d4e5f6",
+                "message": "Initial implementation",
+                "author": "demo-user",
+                "date": "2025-01-10T10:00:00Z",
+            },
+            {
+                "hash": "b2c3d4e5f6a1",
+                "message": "Add validation and error handling",
+                "author": "demo-user",
+                "date": "2025-01-11T12:00:00Z",
+            },
+            {
+                "hash": "c3d4e5f6a1b2",
+                "message": "Fix edge cases from code review",
+                "author": "demo-user",
+                "date": "2025-01-12T14:30:00Z",
+            },
+        ]
+
     from services.rebase_service import RebaseService
-    
+
     rebase_service = RebaseService(db=db, user=current_user)
     commits = await rebase_service.get_pr_commits(repo_slug, pr_id)
     return commits
@@ -2296,8 +2698,19 @@ async def rebase_pr(
     """
     Rebase a PR's source branch onto its destination branch.
     """
+    from settings import is_demo_mode
+
+    if is_demo_mode():
+        return {
+            "success": True,
+            "message": "PR rebased successfully (demo mode)",
+            "new_commit_hash": "demo_rebase_abc123",
+            "conflicts": None,
+            "error": None,
+        }
+
     from services.rebase_service import RebaseService
-    
+
     rebase_service = RebaseService(db=db, user=current_user)
     result = await rebase_service.rebase_pr(repo_slug, pr_id)
     
@@ -2338,8 +2751,19 @@ async def squash_rebase_pr(
     If commit_hashes is provided, only those commits will be squashed.
     Otherwise, all commits will be squashed.
     """
+    from settings import is_demo_mode
+
+    if is_demo_mode():
+        return {
+            "success": True,
+            "message": "PR squashed and rebased successfully (demo mode)",
+            "new_commit_hash": "demo_squash_def456",
+            "conflicts": None,
+            "error": None,
+        }
+
     from services.rebase_service import RebaseService
-    
+
     rebase_service = RebaseService(db=db, user=current_user)
     result = await rebase_service.squash_rebase_pr(
         repo_slug, 
@@ -2375,10 +2799,21 @@ async def sync_pr_with_main(
 ):
     """
     Sync a PR with the main/master branch using cursor-agent.
-    
+
     This creates a clean workspace, uses cursor-agent to perform the rebase
     (handling any conflicts intelligently), and pushes the result.
     """
+    from settings import is_demo_mode
+
+    if is_demo_mode():
+        return {
+            "success": True,
+            "message": "Sync with main completed (demo mode)",
+            "new_commit_hash": "demo_sync_mno345",
+            "conflicts": None,
+            "error": None,
+        }
+
     from services.agent_trigger import AgentTrigger
     
     # Create a unique sync operation ID for tracking
@@ -2481,6 +2916,17 @@ async def cascade_rebase_chain(
     """
     Cascade rebase an entire PR chain starting from the root.
     """
+    from settings import is_demo_mode
+
+    if is_demo_mode():
+        return {
+            "success": True,
+            "message": "Chain rebased successfully (demo mode)",
+            "new_commit_hash": "demo_chain_ghi789",
+            "conflicts": None,
+            "error": None,
+        }
+
     from services.rebase_service import RebaseService
     
     rebase_service = RebaseService(db=db, user=current_user)
@@ -2513,6 +2959,18 @@ async def get_conflict_state(
     """
     Get the current conflict state for a PR if a rebase is in progress.
     """
+    from settings import is_demo_mode
+
+    if is_demo_mode():
+        return {
+            "pr_id": pr_id,
+            "repo_slug": repo_slug,
+            "in_progress": False,
+            "files": [],
+            "current_step": 0,
+            "total_steps": 0,
+        }
+
     from services.rebase_service import RebaseService
     
     rebase_service = RebaseService(db=db, user=current_user)
@@ -2561,6 +3019,17 @@ async def resolve_conflicts(
     """
     Submit conflict resolutions and continue the rebase.
     """
+    from settings import is_demo_mode
+
+    if is_demo_mode():
+        return {
+            "success": True,
+            "message": "Conflicts resolved (demo mode)",
+            "new_commit_hash": "demo_resolved_jkl012",
+            "conflicts": None,
+            "error": None,
+        }
+
     from services.rebase_service import RebaseService
     
     rebase_service = RebaseService(db=db, user=current_user)
@@ -2597,6 +3066,11 @@ async def abort_rebase(
     """
     Abort an in-progress rebase.
     """
+    from settings import is_demo_mode
+
+    if is_demo_mode():
+        return {"success": True, "message": "Rebase aborted (demo mode)"}
+
     from services.rebase_service import RebaseService
     
     rebase_service = RebaseService(db=db, user=current_user)

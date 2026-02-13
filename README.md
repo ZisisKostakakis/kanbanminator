@@ -1,6 +1,27 @@
-# PR Kanban
+# Kanbanminator
 
 A Kanban board for managing PR review comments with AI-assisted code changes.
+
+## 🎭 Try the Demo
+
+Experience Kanbanminator without any setup:
+
+```bash
+# Backend (in one terminal)
+cd backend
+DEMO_MODE=true uvicorn main:app --reload
+
+# Frontend (in another terminal)
+cd frontend
+VITE_DEMO_MODE=true npm run dev
+```
+
+Visit http://localhost:5173 - no authentication required! The demo includes:
+- Pre-seeded realistic PR comments
+- Fully interactive drag-and-drop
+- Simulated AI code fixes and rejection drafts
+- Mock approval workflow
+- All features explorable without external services
 
 ## Architecture
 
