@@ -11,7 +11,7 @@ import type {
   RebaseResult,
 } from './types';
 
-const API_BASE = 'http://localhost:8000';
+const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
 // Token management
 let authToken: string | null = localStorage.getItem('auth_token');
@@ -400,7 +400,7 @@ export async function fetchRepoStatus() {
 
 // ============== WEBSOCKET WITH RECONNECTION ==============
 
-const WS_URL = 'ws://localhost:8000/ws';
+const WS_URL = (import.meta.env.VITE_WS_URL || 'ws://localhost:8000') + '/ws';
 
 interface WebSocketWithRetry {
   close: () => void;
