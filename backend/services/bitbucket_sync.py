@@ -334,18 +334,30 @@ class BitbucketSyncService:
         # Get auth method
         headers = await self._get_auth_headers()
         auth = self._get_legacy_auth()
-        
-        async with httpx.AsyncClient() as client:
-            if method == "GET":
-                resp = await client.get(url, headers=headers, auth=auth)
-            elif method == "POST":
-                resp = await client.post(url, headers=headers, auth=auth, json=json_data)
-            elif method == "PUT":
-                resp = await client.put(url, headers=headers, auth=auth, json=json_data)
-            elif method == "DELETE":
-                resp = await client.delete(url, headers=headers, auth=auth)
-            else:
-                raise ValueError(f"Unsupported HTTP method: {method}")
+
+        import asyncio
+        last_exc: Exception = Exception("no attempts made")
+        for attempt in range(3):
+            try:
+                async with httpx.AsyncClient() as client:
+                    if method == "GET":
+                        resp = await client.get(url, headers=headers, auth=auth)
+                    elif method == "POST":
+                        resp = await client.post(url, headers=headers, auth=auth, json=json_data)
+                    elif method == "PUT":
+                        resp = await client.put(url, headers=headers, auth=auth, json=json_data)
+                    elif method == "DELETE":
+                        resp = await client.delete(url, headers=headers, auth=auth)
+                    else:
+                        raise ValueError(f"Unsupported HTTP method: {method}")
+                break
+            except (httpx.ConnectError, httpx.TimeoutException) as e:
+                last_exc = e
+                if attempt < 2:
+                    logger.warning(f"Transient error on attempt {attempt + 1}/3 for {endpoint}: {e}. Retrying in 2s...")
+                    await asyncio.sleep(2)
+        else:
+            raise last_exc
             
             success = resp.status_code < 400
             
