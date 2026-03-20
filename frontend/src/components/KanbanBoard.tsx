@@ -170,7 +170,8 @@ export function KanbanBoard() {
   const [agentLogs, setAgentLogs] = useState<AgentLogsByTask>({});
   const [queuedTasks, setQueuedTasks] = useState<Map<string, QueueItem>>(new Map());
   const [activeTab, setActiveTab] = useState<ViewTab>('board');
-  
+  const [lastSynced, setLastSynced] = useState<string | null>(null);
+
   // Get context for selection mode, settings, and filters
   const {
     selectionMode,
@@ -460,7 +461,8 @@ export function KanbanBoard() {
       const filteredData = applyFilters(unresolvedData, botFilterMode);
       setTasks(filteredData);
       setError(null);
-      
+      setLastSynced(new Date().toLocaleTimeString());
+
       // Update selectedTask with fresh data if modal is open
       setSelectedTask((currentSelected) => {
         if (!currentSelected) return null;
@@ -828,6 +830,9 @@ export function KanbanBoard() {
             </div>
           </div>
           
+          {/* Last synced */}
+          <span className="text-xs text-gray-400">Last synced: {lastSynced ?? 'never'}</span>
+
           {/* Stats */}
           <div className="hidden md:flex items-center gap-4 pl-6" style={{ borderLeft: '1px solid var(--border-subtle)' }}>
             <div className="text-center">
