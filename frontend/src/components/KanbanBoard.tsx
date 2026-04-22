@@ -11,6 +11,7 @@ import { PRRebasePage } from './PRRebasePage';
 import { useApp } from '../context/AppContext';
 import { useUndoRedo } from '../context/UndoRedoContext';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
+import { useDemoInactivityReset } from '../hooks/useDemoInactivityReset';
 
 // Tab types for the main view
 type ViewTab = 'board' | 'prs';
@@ -342,6 +343,8 @@ export function KanbanBoard() {
         if (queuedData?.id) {
           loadTasks();
         }
+      } else if (data.type === 'tasks_reset') {
+        loadTasks();
       }
     });
 
@@ -793,6 +796,9 @@ export function KanbanBoard() {
     onClearSelection: clearSelection,
     onUndo: handleUndoWithRefresh,
   });
+
+  const isDemoMode = import.meta.env.VITE_DEMO_MODE === 'true';
+  useDemoInactivityReset(isDemoMode, loadTasks);
 
   if (loading) {
     return (

@@ -398,6 +398,13 @@ export async function fetchRepoStatus() {
   return response.json();
 }
 
+// ============== DEMO RESET API ==============
+
+export async function resetDemo(): Promise<void> {
+  const response = await authFetch(`${API_BASE}/api/demo/reset`, { method: 'POST' });
+  if (!response.ok) throw new Error('Failed to reset demo');
+}
+
 // ============== WEBSOCKET WITH RECONNECTION ==============
 
 const WS_URL = (import.meta.env.VITE_WS_URL || 'ws://localhost:8000') + '/ws';

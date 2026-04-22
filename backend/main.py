@@ -1724,6 +1724,32 @@ async def _demo_simulate_reject(task_id: str):
         db.close()
 
 
+# ============== DEMO RESET ==============
+
+
+@app.post("/api/demo/reset")
+async def reset_demo():
+    """Reset demo data to initial seed state. Only available in demo mode."""
+    from settings import is_demo_mode
+    if not is_demo_mode():
+        raise HTTPException(status_code=404, detail="Not found")
+    from database import SessionLocal
+    from models import seed_demo_tasks, Task as TaskModel
+    from auth import get_demo_user
+    db = SessionLocal()
+    try:
+        demo_user = get_demo_user(db)
+        db.query(TaskModel).filter(TaskModel.user_id == demo_user.id).delete()
+        db.commit()
+        seed_demo_tasks(db, demo_user.id)
+        db.commit()
+        tasks = db.query(TaskModel).filter(TaskModel.user_id == demo_user.id).all()
+        await broadcast_update("tasks_reset", {"tasks": [t.to_dict() for t in tasks]})
+        return {"status": "ok"}
+    finally:
+        db.close()
+
+
 # ============== BACKGROUND TASKS ==============
 
 
