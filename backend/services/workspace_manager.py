@@ -72,7 +72,7 @@ class BranchLockManager:
 # Workspace configuration
 _workspaces_root_env = os.getenv("WORKSPACES_ROOT", "/data/workspaces")
 WORKSPACES_ROOT = Path(os.path.expanduser(_workspaces_root_env))
-BITBUCKET_WORKSPACE = os.getenv("BITBUCKET_WORKSPACE", "example-workspace")
+BITBUCKET_WORKSPACE = os.getenv("BITBUCKET_WORKSPACE", "")
 
 # SSH key for git operations (optional - for local development)
 # If set, uses SSH instead of HTTPS for cloning
@@ -100,14 +100,11 @@ def _validate_workspaces_root():
 # Run validation at import time
 _validate_workspaces_root()
 
-# Default repositories to clone
-DEFAULT_REPOSITORIES = [
-    "service-a",
-    "service-b", 
-    "service-d",
-    "service-c",
-    "service-e",
-    "service-f",
+# Default repositories to clone (set via BITBUCKET_REPOSITORIES env var)
+DEFAULT_REPOSITORIES: list[str] = [
+    slug.strip()
+    for slug in os.getenv("BITBUCKET_REPOSITORIES", "").split(",")
+    if slug.strip()
 ]
 
 

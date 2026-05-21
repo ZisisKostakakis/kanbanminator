@@ -1273,14 +1273,7 @@ async def get_config():
     return {
         "repositories": settings.get("repositories") or REPOSITORIES,
         "author_filter": settings.get("author_filter") or PR_AUTHOR_FILTER,
-        "available_repositories": [
-            "service-a",
-            "service-b",
-            "service-d",
-            "service-c",
-            "service-e",
-            "service-f",
-        ],
+        "available_repositories": REPOSITORIES,
         "config_help": "Set BITBUCKET_REPOSITORIES env var to customize (comma-separated list)",
     }
 

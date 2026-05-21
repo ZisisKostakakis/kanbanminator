@@ -1,9 +1,11 @@
 """Database configuration and session management."""
 
+import os
+
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker, declarative_base
 
-DATABASE_URL = "sqlite:///./pr_kanban.db"
+DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./pr_kanban.db")
 
 engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)

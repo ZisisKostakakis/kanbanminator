@@ -28,7 +28,7 @@ GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
 GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "")
 GOOGLE_REDIRECT_URI = os.getenv("GOOGLE_REDIRECT_URI", "http://localhost:8000/api/auth/callback")
 
-# Email domain restriction - restrict login to a specific domain (e.g., "example-workspace.com")
+# Email domain restriction - restrict login to a specific domain (e.g., "example.com")
 # If empty, falls back to ALLOWED_EMAILS list
 ALLOWED_DOMAIN = os.getenv("ALLOWED_DOMAIN", "")
 

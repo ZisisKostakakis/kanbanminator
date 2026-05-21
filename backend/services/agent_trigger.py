@@ -28,16 +28,14 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 # Base path for local repository clones (legacy mode)
-REPOS_BASE_PATH = Path(os.getenv("REPOS_BASE_PATH", os.path.expanduser("~/Documents/example-workspace")))
+REPOS_BASE_PATH = Path(os.getenv("REPOS_BASE_PATH", os.path.expanduser("~/Documents/repos")))
 
 # Repository slug to local path mapping (legacy mode)
-REPO_PATHS = {
-    "service-a": REPOS_BASE_PATH / "service-a",
-    "service-b": REPOS_BASE_PATH / "service-b",
-    "service-d": REPOS_BASE_PATH / "service-d",
-    "service-c": REPOS_BASE_PATH / "service-c",
-    "service-e": REPOS_BASE_PATH / "service-e",
-    "service-f": REPOS_BASE_PATH / "service-f",
+# Discovered at runtime from BITBUCKET_REPOSITORIES env var
+REPO_PATHS: dict[str, Path] = {
+    slug.strip(): REPOS_BASE_PATH / slug.strip()
+    for slug in os.getenv("BITBUCKET_REPOSITORIES", "").split(",")
+    if slug.strip()
 }
 
 
@@ -239,7 +237,7 @@ class AgentTrigger:
             shutil.rmtree(workspace_path)
         
         # Get clone URL from environment (legacy mode uses BITBUCKET credentials)
-        bitbucket_workspace = os.getenv("BITBUCKET_WORKSPACE", "example-workspace")
+        bitbucket_workspace = os.getenv("BITBUCKET_WORKSPACE", "")
         username = os.getenv("BITBUCKET_USERNAME", "")
         password = os.getenv("BITBUCKET_APP_PASSWORD", "")
         

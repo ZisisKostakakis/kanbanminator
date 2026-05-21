@@ -41,13 +41,9 @@ BASE_URL = "https://api.bitbucket.org/2.0"
 PR_AUTHOR_FILTER = os.getenv("BITBUCKET_PR_AUTHOR")
 
 # Repositories to monitor
-# Can be overridden via BITBUCKET_REPOSITORIES env var (comma-separated list)
-# Example: BITBUCKET_REPOSITORIES=service-a,service-d,service-e
-DEFAULT_REPOSITORIES = [
-    "service-a",
-    "service-d",
-    "service-e",
-]
+# Set via BITBUCKET_REPOSITORIES env var (comma-separated list)
+# Example: BITBUCKET_REPOSITORIES=my-service,my-frontend,my-api
+DEFAULT_REPOSITORIES: list[str] = []
 
 def get_repositories() -> list[str]:
     """Get the list of repositories to monitor."""
