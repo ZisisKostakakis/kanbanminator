@@ -1,6 +1,8 @@
-# EC2 Deployment Guide
+# EC2 Deployment Guide (Alternative)
 
-This guide covers deploying PR Kanban as a multi-tenant application on AWS EC2.
+This guide covers deploying Kanbanminator as a self-hosted, multi-tenant application on a single AWS EC2 instance. This is an alternative to the Lambda + Vercel serverless deployment (see `aws_resources/` for that setup) — use this if you want a persistent server with local disk-backed workspaces instead of a serverless architecture.
+
+Replace all placeholder values (`example-workspace`, `your-domain.com`, etc.) with your own.
 
 ## Architecture Overview
 

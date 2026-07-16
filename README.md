@@ -2,7 +2,11 @@
 
 A Kanban board for managing PR review comments with AI-assisted code changes.
 
-## 🎭 Try the Demo
+## 🚀 Live Demo
+
+[kanbanminator.zisiskostakakis.com](https://kanbanminator.zisiskostakakis.com) — hosted demo, no setup required.
+
+## 🎭 Run the Demo Locally
 
 Experience Kanbanminator without any setup:
 
@@ -52,8 +56,6 @@ Visit http://localhost:5173 - no authentication required! The demo includes:
 ### Backend
 
 ```bash
-cd pr-kanban
-
 # Create virtual environment
 uv venv
 source .venv/bin/activate
