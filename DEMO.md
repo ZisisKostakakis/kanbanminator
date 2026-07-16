@@ -175,8 +175,10 @@ frontend deploys to Vercel as a static Vite build (`vercel.json`).
 
 Backend:
 ```bash
-make deploy            # docker build + push to ECR + terraform apply
-terraform output http_api_url   # in aws_resources/ — the API base URL
+make terraform.init
+make terraform.apply   # provision Lambda, API Gateway, ECR, IAM
+make deploy            # docker build + push to ECR + update Lambda code
+make terraform.output  # http_api_url — the API base URL
 ```
 Set the Terraform variable `cors_origins` to the deployed frontend origin
 (e.g. `https://kanbanminator.vercel.app`). `DEMO_MODE`, `DATABASE_URL`

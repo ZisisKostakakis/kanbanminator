@@ -46,3 +46,10 @@ aws_resources/.terraform/
 aws_resources/*.tfstate
 aws_resources/*.tfstate.backup
 aws_resources/*.tfvars
+
+# Terraform plan output — can embed resolved variable values
+aws_resources/tfplan
+*.tfplan
+
+# Vite dependency cache
+frontend/.vite/

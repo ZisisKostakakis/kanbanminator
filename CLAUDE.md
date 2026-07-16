@@ -32,9 +32,6 @@ uvicorn main:app --reload --port 8000
 
 # Run with development dependencies
 uv pip install -e ".[dev]"
-
-# Run tests
-pytest
 ```
 
 ### Frontend
@@ -176,19 +173,18 @@ Optional (frontend):
 
 ## Testing
 
-Backend tests use pytest with async support:
+There is no automated test suite yet. `pytest` and `pytest-asyncio` are declared in the
+`dev` extra (`uv pip install -e ".[dev]"`) as the intended framework, so new tests should
+use pytest and live in `backend/tests/`.
+
+Verify changes manually by running the app in demo mode, which needs no credentials:
+
 ```bash
-# Run all tests
-pytest
+# Backend
+cd backend && DEMO_MODE=true uvicorn main:app --reload --port 8000
 
-# Run specific test file
-pytest backend/tests/test_sync.py
-
-# Run with verbose output
-pytest -v
-
-# Run with coverage
-pytest --cov=backend
+# Frontend
+cd frontend && VITE_DEMO_MODE=true npm run dev
 ```
 
 ## Important Notes
