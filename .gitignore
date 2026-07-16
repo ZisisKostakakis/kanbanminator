@@ -40,3 +40,9 @@ Thumbs.db
 
 # Node (if running from root)
 node_modules/
+
+# Terraform local state
+aws_resources/.terraform/
+aws_resources/*.tfstate
+aws_resources/*.tfstate.backup
+aws_resources/*.tfvars

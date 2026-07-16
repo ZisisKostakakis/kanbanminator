@@ -14,7 +14,7 @@ resource "aws_ecr_repository_policy" "kanbanminator" {
       Sid    = "AllowPushPull"
       Effect = "Allow"
       Principal = {
-        AWS = "arn:aws:iam::${var.AWS_ACCOUNT_ID}:root"
+        AWS = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:root"
       }
       Action = sort([
         "ecr:BatchCheckLayerAvailability",

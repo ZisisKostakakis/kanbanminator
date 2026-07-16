@@ -1,11 +1,4 @@
 terraform {
-  cloud {
-    organization = "ZisisKostakakis"
-    workspaces {
-      name = "kanbanminator"
-    }
-  }
-
   required_providers {
     aws = {
       source  = "hashicorp/aws"
@@ -20,10 +13,10 @@ terraform {
 }
 
 provider "aws" {
-  region     = var.AWS_REGION
-  access_key = var.AWS_ACCESS_KEY_ID
-  secret_key = var.AWS_SECRET_ACCESS_KEY
+  region = var.AWS_REGION
 }
+
+data "aws_caller_identity" "current" {}
 
 locals {
   project_name = "kanbanminator"
