@@ -28,11 +28,3 @@ resource "aws_lambda_permission" "http_api" {
   principal     = "apigateway.amazonaws.com"
   source_arn    = "${aws_apigatewayv2_api.http.execution_arn}/*/*"
 }
-
-resource "aws_lambda_permission" "ws_api" {
-  statement_id  = "AllowWSApiInvoke"
-  action        = "lambda:InvokeFunction"
-  function_name = aws_lambda_function.kanbanminator.function_name
-  principal     = "apigateway.amazonaws.com"
-  source_arn    = "${aws_apigatewayv2_api.ws.execution_arn}/*/*"
-}

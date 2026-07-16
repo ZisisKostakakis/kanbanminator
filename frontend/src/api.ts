@@ -409,15 +409,84 @@ export async function resetDemo(): Promise<void> {
 
 const WS_URL = (import.meta.env.VITE_WS_URL || 'ws://localhost:8000') + '/ws';
 
+// Serverless hosts (Lambda + API Gateway) can't hold a WebSocket open, so demo
+// deployments poll GET /api/events instead. All subscribers share one poller.
+const POLLING_MODE =
+  import.meta.env.VITE_DEMO_MODE === 'true' || import.meta.env.VITE_POLLING_MODE === 'true';
+const POLL_INTERVAL_MS = 4000;
+
 interface WebSocketWithRetry {
   close: () => void;
   send: (data: string) => void;
+}
+
+type ConnectionStatus = 'connected' | 'connecting' | 'disconnected';
+
+interface PollSubscriber {
+  onMessage: (data: unknown) => void;
+  onStatusChange?: (status: ConnectionStatus) => void;
+}
+
+const pollSubscribers = new Set<PollSubscriber>();
+let pollTimer: ReturnType<typeof setInterval> | null = null;
+let pollCursor = -1;
+let pollStatus: ConnectionStatus = 'connecting';
+
+function setPollStatus(status: ConnectionStatus) {
+  if (pollStatus === status) return;
+  pollStatus = status;
+  pollSubscribers.forEach((sub) => sub.onStatusChange?.(status));
+}
+
+async function pollEvents() {
+  try {
+    const response = await authFetch(`${API_BASE}/api/events?after=${pollCursor}`);
+    if (!response.ok) throw new Error(`Poll failed: ${response.status}`);
+    const { latest_seq, events, reset } = await response.json();
+    pollCursor = latest_seq;
+    setPollStatus('connected');
+    if (reset) {
+      // Server restarted or we fell behind — tell consumers to refetch everything
+      pollSubscribers.forEach((sub) => sub.onMessage({ type: 'sync_complete', data: {} }));
+      return;
+    }
+    for (const event of events ?? []) {
+      pollSubscribers.forEach((sub) => sub.onMessage({ type: event.type, data: event.data }));
+    }
+  } catch (e) {
+    console.error('Event polling error:', e);
+    setPollStatus('disconnected');
+  }
+}
+
+function subscribeToPolling(subscriber: PollSubscriber): WebSocketWithRetry {
+  pollSubscribers.add(subscriber);
+  subscriber.onStatusChange?.(pollStatus);
+  if (!pollTimer) {
+    pollEvents();
+    pollTimer = setInterval(pollEvents, POLL_INTERVAL_MS);
+  }
+  return {
+    close: () => {
+      pollSubscribers.delete(subscriber);
+      if (pollSubscribers.size === 0 && pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+        pollCursor = -1;
+        pollStatus = 'connecting';
+      }
+    },
+    send: () => {},
+  };
 }
 
 export function createWebSocket(
   onMessage: (data: unknown) => void,
   onStatusChange?: (status: 'connected' | 'connecting' | 'disconnected') => void
 ): WebSocketWithRetry {
+  if (POLLING_MODE) {
+    return subscribeToPolling({ onMessage, onStatusChange });
+  }
   let ws: WebSocket | null = null;
   let retries = 0;
   const maxRetries = 5;

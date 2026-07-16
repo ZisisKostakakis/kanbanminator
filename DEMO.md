@@ -167,14 +167,35 @@ cp .env.demo .env.local
 npm run dev
 ```
 
-### Vercel Deployment
+### Hosted Demo Deployment (AWS Lambda + Vercel)
 
-Add environment variables in Vercel dashboard:
-- `DEMO_MODE` = `true`
-- `JWT_SECRET_KEY` = (any value)
-- `VITE_DEMO_MODE` = `true` (build env)
+The backend deploys as a container-image Lambda behind an API Gateway HTTP API
+(Terraform in `aws_resources/`, image built from the root `Dockerfile`), and the
+frontend deploys to Vercel as a static Vite build (`vercel.json`).
 
-The app will deploy as a fully functional demo without any secrets.
+Backend:
+```bash
+make deploy            # docker build + push to ECR + terraform apply
+terraform output http_api_url   # in aws_resources/ — the API base URL
+```
+Set the Terraform variable `cors_origins` to the deployed frontend origin
+(e.g. `https://kanbanminator.vercel.app`). `DEMO_MODE`, `DATABASE_URL`
+(SQLite in `/tmp`), and a random `JWT_SECRET_KEY` are set by Terraform.
+
+Frontend — add build env variables in the Vercel dashboard:
+- `VITE_DEMO_MODE` = `true`
+- `VITE_API_URL` = the `http_api_url` Terraform output (no trailing slash)
+
+No secrets are required anywhere for the demo.
+
+**Real-time updates on Lambda:** API Gateway can't hold a plain WebSocket open
+to a Lambda process, so in demo mode the frontend does not open a WebSocket at
+all — it polls `GET /api/events` every few seconds for the same broadcast
+events (`task_updated`, `tasks_reset`, ...). The backend buffers recent events
+in memory per instance. Known limitation: each Lambda execution environment has
+its own SQLite file in `/tmp` and its own event buffer, so concurrent visitors
+may land on instances with divergent board state. For a portfolio demo this is
+acceptable; the client detects a cold start (`reset: true`) and refetches.
 
 ## What's Mocked vs Real
 
@@ -187,7 +208,7 @@ The app will deploy as a fully functional demo without any secrets.
 
 ### Still Real (Works Normally)
 - ✅ SQLite database (tasks, users, settings)
-- ✅ WebSocket connections (real-time updates)
+- ✅ Real-time updates (HTTP polling of `/api/events` in demo mode; WebSockets outside it)
 - ✅ Drag-and-drop interactions
 - ✅ Task state management
 - ✅ Undo/redo functionality

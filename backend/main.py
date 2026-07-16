@@ -8,6 +8,7 @@ import asyncio
 import json
 import logging
 import os
+from collections import deque
 from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Optional, Callable, List
@@ -55,6 +56,11 @@ from auth import (
 
 # WebSocket connections for real-time updates
 connected_clients: list[WebSocket] = []
+
+# Recent broadcast events, kept for HTTP polling clients (GET /api/events).
+# Used where a long-lived WebSocket isn't available, e.g. Lambda behind API Gateway.
+_event_buffer: deque = deque(maxlen=200)
+_event_seq = 0
 
 # Cached sync results - populated by sync_bitbucket_comments, used by /api/pr-metadata and /api/builds
 # This avoids making duplicate API calls when the frontend requests metadata after sync
@@ -107,12 +113,35 @@ app.add_middleware(
 # Broadcast updates to all connected WebSocket clients
 async def broadcast_update(event_type: str, data: dict):
     """Send update to all connected WebSocket clients."""
+    global _event_seq
+    _event_seq += 1
+    _event_buffer.append({"seq": _event_seq, "type": event_type, "data": data})
     message = json.dumps({"type": event_type, "data": data})
     for client in connected_clients:
         try:
             await client.send_text(message)
         except:
             pass
+
+
+@app.get("/api/events")
+async def get_events(
+    after: int = Query(-1),
+    current_user: User = Depends(get_current_user),
+):
+    """Poll for broadcast events. HTTP fallback for hosts without WebSocket support.
+
+    Clients pass the last seen seq as `after`; -1 means "just give me the cursor".
+    If `after` is ahead of the current seq, the server restarted (e.g. Lambda cold
+    start reseeded the demo DB) — `reset: true` tells the client to refetch state.
+    """
+    if after < 0:
+        return {"latest_seq": _event_seq, "events": [], "reset": False}
+    if after > _event_seq or (_event_buffer and after < _event_buffer[0]["seq"] - 1):
+        # Server restarted, or the client fell behind the buffer window
+        return {"latest_seq": _event_seq, "events": [], "reset": True}
+    events = [e for e in _event_buffer if e["seq"] > after]
+    return {"latest_seq": _event_seq, "events": events, "reset": False}
 
 
 # ============== WEBSOCKET ==============
