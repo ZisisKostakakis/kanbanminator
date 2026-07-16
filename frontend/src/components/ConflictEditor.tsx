@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { getConflictState, resolveConflicts, abortRebase } from '../api';
-import type { ConflictState, ConflictFile } from '../types';
+import type { ConflictState } from '../types';
 
 interface ConflictEditorProps {
   repoSlug: string;

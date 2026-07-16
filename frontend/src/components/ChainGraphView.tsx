@@ -24,8 +24,7 @@ export function ChainGraphView({ chain, onPRClick, onCascadeRebase }: ChainGraph
     const nodeWidth = 200;
     const nodeHeight = 80;
     const horizontalGap = 60;
-    const verticalGap = 40;
-    
+
     // Sort PRs by chain depth
     const sortedPRs = [...chain.prs].sort(
       (a, b) => a.chain_info.chain_depth - b.chain_info.chain_depth

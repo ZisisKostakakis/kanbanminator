@@ -34,9 +34,9 @@ const CANVAS_HEIGHT = 640;
 
 export function FlappyKanban({ onClose }: FlappyKanbanProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const gameLoopRef = useRef<number>();
-  const [gameState, setGameState] = useState<'intro' | 'ready' | 'playing' | 'gameover'>('intro');
-  const [score, setScore] = useState(0);
+  const gameLoopRef = useRef<number | undefined>(undefined);
+  const [, setGameState] = useState<'intro' | 'ready' | 'playing' | 'gameover'>('intro');
+  const [, setScore] = useState(0);
   const [highScore, setHighScore] = useState(() => {
     const saved = localStorage.getItem('flappy-kanban-highscore');
     return saved ? parseInt(saved, 10) : 0;

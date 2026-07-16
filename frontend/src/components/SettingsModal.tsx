@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type JSX } from 'react';
 import { useApp } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
 import { 
@@ -10,7 +10,6 @@ import {
   updateQuickReply,
   deleteQuickReply,
   logout,
-  updateSettings as apiUpdateSettings,
   fetchBitbucketStatus,
   getBitbucketConnectUrl,
   disconnectBitbucket,

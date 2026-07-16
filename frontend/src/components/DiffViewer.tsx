@@ -62,7 +62,7 @@ function parseDiff(diff: string): DiffLine[] {
   return lines;
 }
 
-export function DiffViewer({ diff, viewType = 'unified' }: DiffViewerProps) {
+export function DiffViewer({ diff }: DiffViewerProps) {
   const lines = useMemo(() => parseDiff(diff), [diff]);
   
   if (!diff.trim()) {

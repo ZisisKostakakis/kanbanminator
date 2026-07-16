@@ -179,8 +179,8 @@ function getBuildStatusStyle(state: Build['state']): { bg: string; text: string;
 }
 
 function PRCard({ pr, builds, onRebase, onSyncMain, onSquash, isLoading, isChained, chainDepth = 0, syncOperation, onViewSyncLogs }: PRCardProps) {
-  const isSyncing = syncOperation && syncOperation.prId === pr.id && syncOperation.repoSlug === pr.repo_slug && 
-    (syncOperation.status === 'starting' || syncOperation.status === 'in_progress');
+  const isSyncing = !!(syncOperation && syncOperation.prId === pr.id && syncOperation.repoSlug === pr.repo_slug &&
+    (syncOperation.status === 'starting' || syncOperation.status === 'in_progress'));
   const needsRebase = pr.rebase_status.needs_rebase;
   const hasConflicts = pr.has_conflicts || pr.rebase_status.has_conflicts;
   const prUrl = getBitbucketPrUrl(pr);
@@ -455,7 +455,7 @@ function PRCard({ pr, builds, onRebase, onSyncMain, onSquash, isLoading, isChain
         <div className="flex flex-col gap-2">
           <button
             onClick={() => onSyncMain(pr)}
-            disabled={isLoading || pr.rebase_status.in_progress || isSyncing}
+            disabled={isLoading || !!pr.rebase_status.in_progress || isSyncing}
             className="px-3 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             style={{
               background: isSyncing 

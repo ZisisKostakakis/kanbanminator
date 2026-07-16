@@ -38,7 +38,7 @@ import {
   applyQuickReply,
   ignoreTask,
 } from '../api';
-import type { Task, TasksByColumn, Column, ColumnKey, BuildsByPR, PRMetadataByPR, QuickReply, AgentLogEntry, AgentLogsByTask, QueueItem } from '../types';
+import type { Task, TasksByColumn, Column, ColumnKey, QuickReply, AgentLogEntry, AgentLogsByTask, QueueItem } from '../types';
 
 // Patterns to identify automated bot/CI comments
 const BOT_AUTHOR_PATTERNS = [
@@ -193,8 +193,6 @@ export function KanbanBoard() {
     refreshIgnoredCount,
     // PR data for the PR Manager tab
     prData,
-    prDataLoading,
-    refreshPRData,
     // Status polling data (builds and metadata)
     statusBuilds: builds,
     statusMetadata: prMetadata,

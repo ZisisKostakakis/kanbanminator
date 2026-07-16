@@ -420,10 +420,16 @@ interface WebSocketWithRetry {
   send: (data: string) => void;
 }
 
+export interface WebSocketMessage {
+  type: string;
+  data?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
 type ConnectionStatus = 'connected' | 'connecting' | 'disconnected';
 
 interface PollSubscriber {
-  onMessage: (data: unknown) => void;
+  onMessage: (data: WebSocketMessage) => void;
   onStatusChange?: (status: ConnectionStatus) => void;
 }
 
@@ -481,7 +487,7 @@ function subscribeToPolling(subscriber: PollSubscriber): WebSocketWithRetry {
 }
 
 export function createWebSocket(
-  onMessage: (data: unknown) => void,
+  onMessage: (data: WebSocketMessage) => void,
   onStatusChange?: (status: 'connected' | 'connecting' | 'disconnected') => void
 ): WebSocketWithRetry {
   if (POLLING_MODE) {

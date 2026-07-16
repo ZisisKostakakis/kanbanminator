@@ -192,10 +192,13 @@ export function TaskCard({
     <Draggable draggableId={task.id} index={index} isDragDisabled={selectionMode || Math.abs(swipeOffset) > 10}>
       {(provided, snapshot) => (
         <div
-          ref={provided.innerRef}
           {...provided.draggableProps}
           {...provided.dragHandleProps}
           {...swipeHandlers}
+          ref={(el: HTMLDivElement | null) => {
+            provided.innerRef(el);
+            swipeHandlers.ref(el);
+          }}
           className="rounded-lg p-4 cursor-pointer card-hover animate-fadeIn relative overflow-hidden touch-action-pan-y"
           style={{
             background: 'var(--bg-tertiary)',

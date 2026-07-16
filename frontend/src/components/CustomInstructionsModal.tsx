@@ -15,7 +15,6 @@ export function CustomInstructionsModal({
   isOpen,
   onClose,
   onAccept,
-  taskId,
   prTitle,
 }: CustomInstructionsModalProps) {
   const [instructions, setInstructions] = useState('');

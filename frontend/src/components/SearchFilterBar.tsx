@@ -1,6 +1,6 @@
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { useApp } from '../context/AppContext';
-import type { Task, TasksByColumn } from '../types';
+import type { TasksByColumn } from '../types';
 
 interface SearchFilterBarProps {
   tasks: TasksByColumn;

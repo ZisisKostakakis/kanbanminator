@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
 import type { User } from '../types';
 import { fetchCurrentUser, setAuthToken, getAuthToken, logout as apiLogout } from '../api';
 
@@ -25,7 +25,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         id: 'demo-user-id',
         name: 'Demo User',
         email: 'demo@kanbanminator.app',
-        bitbucket_connected: false,
+        picture: null,
+        bitbucket_author_filter: null,
+        created_at: null,
+        last_login: null,
       });
       setIsLoading(false);
       return;
