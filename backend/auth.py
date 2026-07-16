@@ -4,6 +4,7 @@ Authentication module for Google OAuth and JWT token management.
 
 import os
 import logging
+import secrets
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -19,9 +20,13 @@ from models import User, QuickReply, DEFAULT_QUICK_REPLIES
 logger = logging.getLogger(__name__)
 
 # JWT Configuration
-SECRET_KEY = os.getenv("JWT_SECRET_KEY", "your-secret-key-change-in-production")
+# No default: a shared fallback secret in a public repo would let anyone forge tokens.
+SECRET_KEY = os.getenv("JWT_SECRET_KEY", "")
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_HOURS = 24 * 7  # 7 days
+
+# Ephemeral signing key, generated on first use in demo mode only.
+_DEMO_SECRET_KEY: Optional[str] = None
 
 # Google OAuth Configuration
 GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
@@ -45,28 +50,57 @@ ALLOWED_EMAILS: set[str] = set(
 def is_email_allowed(email: str) -> bool:
     """
     Check if an email is allowed to access the application.
-    
+
     Priority:
     1. If ALLOWED_DOMAIN is set, check if email ends with @domain
     2. Otherwise, if ALLOWED_EMAILS is set, check if email is in the list
-    3. If neither is set, allow all emails
+    3. If neither is set, deny — an unconfigured deployment would otherwise
+       accept any Google account that reaches the callback.
     """
     email_lower = email.lower().strip()
-    
+
     # Check domain restriction first
     if ALLOWED_DOMAIN:
         domain = ALLOWED_DOMAIN.lower().strip()
         return email_lower.endswith(f"@{domain}")
-    
+
     # Fall back to email allowlist
     if ALLOWED_EMAILS:
         return email_lower in ALLOWED_EMAILS
-    
-    # No restrictions configured, allow all
-    return True
+
+    logger.error(
+        "Neither ALLOWED_DOMAIN nor ALLOWED_EMAILS is set; denying %s. "
+        "Set one of them to permit sign-in.",
+        email_lower,
+    )
+    return False
 
 # Security
 security = HTTPBearer(auto_error=False)
+
+
+def _get_secret_key() -> str:
+    """
+    Return the JWT signing key, failing closed if it is not configured.
+
+    In demo mode there is no real data to protect and no credentials are
+    required, so an ephemeral per-process key is generated instead.
+    """
+    global _DEMO_SECRET_KEY
+    from settings import is_demo_mode
+
+    if SECRET_KEY:
+        return SECRET_KEY
+
+    if is_demo_mode():
+        if _DEMO_SECRET_KEY is None:
+            _DEMO_SECRET_KEY = secrets.token_urlsafe(64)
+        return _DEMO_SECRET_KEY
+
+    raise RuntimeError(
+        "JWT_SECRET_KEY is not set. Generate one with: "
+        "python -c \"import secrets; print(secrets.token_urlsafe(64))\""
+    )
 
 
 def create_access_token(user_id: str, email: str) -> str:
@@ -78,13 +112,13 @@ def create_access_token(user_id: str, email: str) -> str:
         "exp": expire,
         "iat": datetime.utcnow(),
     }
-    return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
+    return jwt.encode(payload, _get_secret_key(), algorithm=ALGORITHM)
 
 
 def decode_access_token(token: str) -> Optional[dict]:
     """Decode and validate a JWT access token."""
     try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        payload = jwt.decode(token, _get_secret_key(), algorithms=[ALGORITHM])
         return payload
     except JWTError as e:
         logger.warning(f"JWT decode error: {e}")
