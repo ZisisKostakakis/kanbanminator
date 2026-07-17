@@ -20,8 +20,8 @@ function AppContent() {
   // Show loading spinner while checking auth
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-gray-900 flex items-center justify-center">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500"></div>
+      <div className="min-h-screen bg-base flex items-center justify-center">
+        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-accent"></div>
       </div>
     );
   }
@@ -46,10 +46,10 @@ function AppContent() {
 
   // Show main app (Kanban board with integrated PR Manager tab)
   return (
-    <div className="min-h-screen bg-gray-900">
+    <div className="min-h-screen bg-base">
       {isDemoMode && (
-        <div className="bg-gradient-to-r from-yellow-500 to-orange-500 text-gray-900 px-4 py-2 text-center text-sm font-semibold">
-          🎭 Demo Mode - Explore freely! No real data or external services are used.
+        <div className="bg-warn/15 text-warn-2 border-b border-warn/25 px-4 py-1.5 text-center text-xs font-medium">
+          🎭 Demo Mode — explore freely, no real data or external services are used.
         </div>
       )}
       <KanbanBoard />

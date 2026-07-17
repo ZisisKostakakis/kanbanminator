@@ -800,78 +800,66 @@ export function KanbanBoard() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-screen" style={{ background: 'var(--bg-primary)' }}>
+      <div className="flex items-center justify-center h-screen bg-base">
         <div className="flex flex-col items-center gap-3">
-          <div className="w-8 h-8 border-2 border-blue-500/30 border-t-blue-500 rounded-full animate-spin" />
-          <span className="text-sm" style={{ color: 'var(--text-muted)' }}>Loading...</span>
+          <div className="w-8 h-8 border-2 border-accent/30 border-t-accent rounded-full animate-spin" />
+          <span className="text-sm text-ink-3">Loading...</span>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="h-screen flex flex-col" style={{ background: 'var(--bg-primary)' }}>
+    <div className="h-screen flex flex-col bg-base">
       {/* Header */}
-      <header 
-        className="flex items-center justify-between px-6 py-4"
-        style={{ 
-          background: 'var(--bg-secondary)',
-          borderBottom: '1px solid var(--border-subtle)'
-        }}
-      >
+      <header className="flex items-center justify-between px-6 py-4 bg-surface-1 border-b border-stroke">
         <div className="flex items-center gap-6">
           <div className="flex items-center gap-3">
-            <img 
-              src="/kanbanminator-icon.png" 
-              alt="Kanbanminator" 
+            <img
+              src="/kanbanminator-icon.png"
+              alt="Kanbanminator"
               className="w-12 h-12 rounded-xl object-cover cursor-pointer hover:scale-110 transition-transform shadow-lg"
               onClick={() => setShowGame(true)}
               title="Play Flappy Kanbanminator!"
             />
             <div>
-              <h1 className="text-lg font-semibold" style={{ color: 'var(--text-primary)' }}>Kanbanminator</h1>
-              <p className="text-xs" style={{ color: 'var(--text-muted)' }}>AI-powered PR review management</p>
+              <h1 className="text-lg font-semibold text-ink">Kanbanminator</h1>
+              <p className="text-xs text-ink-3">AI-powered PR review management</p>
             </div>
           </div>
-          
+
           {/* Last synced */}
-          <span className="text-xs text-gray-400">Last synced: {lastSynced ?? 'never'}</span>
+          <span className="text-xs text-ink-3">Last synced: {lastSynced ?? 'never'}</span>
 
           {/* Stats */}
-          <div className="hidden md:flex items-center gap-4 pl-6" style={{ borderLeft: '1px solid var(--border-subtle)' }}>
+          <div className="hidden md:flex items-center gap-4 pl-6 border-l border-stroke">
             <div className="text-center">
-              <div className="text-lg font-semibold" style={{ color: 'var(--text-primary)' }}>{totalTasks}</div>
-              <div className="text-xs" style={{ color: 'var(--text-muted)' }}>Total</div>
+              <div className="text-lg font-semibold text-ink">{totalTasks}</div>
+              <div className="text-xs text-ink-3">Total</div>
             </div>
             <div className="text-center">
-              <div className="text-lg font-semibold text-blue-400">{tasks.todo.length}</div>
-              <div className="text-xs" style={{ color: 'var(--text-muted)' }}>Pending</div>
+              <div className="text-lg font-semibold text-accent-2">{tasks.todo.length}</div>
+              <div className="text-xs text-ink-3">Pending</div>
             </div>
             <div className="text-center">
-              <div className="text-lg font-semibold text-green-400">{tasks.done.length}</div>
-              <div className="text-xs" style={{ color: 'var(--text-muted)' }}>Done</div>
+              <div className="text-lg font-semibold text-ok-2">{tasks.done.length}</div>
+              <div className="text-xs text-ink-3">Done</div>
             </div>
             {queuedTasks.size > 0 && (
               <div className="text-center">
-                <div className="text-lg font-semibold text-orange-400">{queuedTasks.size}</div>
-                <div className="text-xs" style={{ color: 'var(--text-muted)' }}>Queued</div>
+                <div className="text-lg font-semibold text-warn-2">{queuedTasks.size}</div>
+                <div className="text-xs text-ink-3">Queued</div>
               </div>
             )}
           </div>
-          
+
           {/* Tab Switcher */}
-          <div 
-            className="flex items-center gap-1 p-1 rounded-lg ml-4"
-            style={{ background: 'var(--bg-tertiary)', border: '1px solid var(--border-subtle)' }}
-          >
+          <div className="flex items-center gap-1 p-1 rounded-lg ml-4 bg-surface-2 border border-stroke">
             <button
               onClick={() => setActiveTab('board')}
-              className="inline-flex items-center gap-2 px-3 py-1.5 text-sm font-medium rounded-md transition-all"
-              style={{
-                background: activeTab === 'board' ? 'var(--bg-elevated)' : 'transparent',
-                color: activeTab === 'board' ? 'var(--text-primary)' : 'var(--text-muted)',
-                boxShadow: activeTab === 'board' ? '0 1px 3px rgba(0,0,0,0.2)' : 'none',
-              }}
+              className={`inline-flex items-center gap-2 px-3 py-1.5 text-sm font-medium rounded-md transition-colors ${
+                activeTab === 'board' ? 'bg-surface-3 text-ink shadow-sm' : 'text-ink-3 hover:text-ink-2'
+              }`}
             >
               <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 17V7m0 10a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2h2a2 2 0 012 2m0 10a2 2 0 002 2h2a2 2 0 002-2M9 7a2 2 0 012-2h2a2 2 0 012 2m0 10V7m0 10a2 2 0 002 2h2a2 2 0 002-2V7a2 2 0 00-2-2h-2a2 2 0 00-2 2" />
@@ -880,22 +868,16 @@ export function KanbanBoard() {
             </button>
             <button
               onClick={() => setActiveTab('prs')}
-              className="inline-flex items-center gap-2 px-3 py-1.5 text-sm font-medium rounded-md transition-all"
-              style={{
-                background: activeTab === 'prs' ? 'var(--bg-elevated)' : 'transparent',
-                color: activeTab === 'prs' ? 'var(--text-primary)' : 'var(--text-muted)',
-                boxShadow: activeTab === 'prs' ? '0 1px 3px rgba(0,0,0,0.2)' : 'none',
-              }}
+              className={`inline-flex items-center gap-2 px-3 py-1.5 text-sm font-medium rounded-md transition-colors ${
+                activeTab === 'prs' ? 'bg-surface-3 text-ink shadow-sm' : 'text-ink-3 hover:text-ink-2'
+              }`}
             >
               <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
               </svg>
               PR Manager
               {prData.filter(p => p.rebase_status.needs_rebase).length > 0 && (
-                <span 
-                  className="ml-1 px-1.5 py-0.5 text-xs font-semibold rounded-full"
-                  style={{ background: 'rgba(251, 191, 36, 0.3)', color: '#fbbf24' }}
-                >
+                <span className="badge badge-yellow ml-1">
                   {prData.filter(p => p.rebase_status.needs_rebase).length}
                 </span>
               )}
@@ -905,10 +887,7 @@ export function KanbanBoard() {
 
         <div className="flex items-center gap-3">
           {error && (
-            <div 
-              className="px-3 py-1.5 rounded-lg text-sm flex items-center gap-2"
-              style={{ background: 'rgba(239, 68, 68, 0.1)', color: '#f87171' }}
-            >
+            <div className="px-3 py-1.5 rounded-lg text-sm flex items-center gap-2 bg-danger/10 text-danger-2">
               <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
               </svg>
@@ -919,77 +898,25 @@ export function KanbanBoard() {
           <button
             onClick={handleSync}
             disabled={syncing}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-lg transition-all"
-            style={{
-              background: syncing 
-                ? 'rgba(59, 130, 246, 0.2)' 
-                : 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)',
-              color: syncing ? '#60a5fa' : 'white',
-              boxShadow: syncing 
-                ? 'none' 
-                : '0 2px 12px rgba(59, 130, 246, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.15)',
-              cursor: syncing ? 'not-allowed' : 'pointer',
-              opacity: syncing ? 0.8 : 1,
-            }}
-            onMouseEnter={(e) => {
-              if (!syncing) {
-                e.currentTarget.style.background = 'linear-gradient(135deg, #60a5fa 0%, #3b82f6 100%)';
-                e.currentTarget.style.boxShadow = '0 4px 20px rgba(59, 130, 246, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.2)';
-                e.currentTarget.style.transform = 'translateY(-1px)';
-              }
-            }}
-            onMouseLeave={(e) => {
-              if (!syncing) {
-                e.currentTarget.style.background = 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)';
-                e.currentTarget.style.boxShadow = '0 2px 12px rgba(59, 130, 246, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.15)';
-                e.currentTarget.style.transform = 'translateY(0)';
-              }
-            }}
+            className="btn btn-primary text-sm px-4"
           >
             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
             </svg>
             Sync
           </button>
-          
+
           <button
             onClick={handleClearClick}
             disabled={clearing}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-lg transition-all"
-            style={{
-              background: clearing 
-                ? 'rgba(239, 68, 68, 0.15)' 
-                : 'rgba(239, 68, 68, 0.1)',
-              color: '#f87171',
-              border: '1px solid rgba(239, 68, 68, 0.2)',
-              cursor: clearing ? 'not-allowed' : 'pointer',
-              opacity: clearing ? 0.7 : 1,
-            }}
-            onMouseEnter={(e) => {
-              if (!clearing) {
-                e.currentTarget.style.background = 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)';
-                e.currentTarget.style.color = 'white';
-                e.currentTarget.style.borderColor = 'transparent';
-                e.currentTarget.style.boxShadow = '0 4px 16px rgba(239, 68, 68, 0.4)';
-                e.currentTarget.style.transform = 'translateY(-1px)';
-              }
-            }}
-            onMouseLeave={(e) => {
-              if (!clearing) {
-                e.currentTarget.style.background = 'rgba(239, 68, 68, 0.1)';
-                e.currentTarget.style.color = '#f87171';
-                e.currentTarget.style.borderColor = 'rgba(239, 68, 68, 0.2)';
-                e.currentTarget.style.boxShadow = 'none';
-                e.currentTarget.style.transform = 'translateY(0)';
-              }
-            }}
+            className="btn btn-danger-quiet text-sm px-4"
           >
             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
             </svg>
             {clearing ? 'Clearing...' : 'Clear'}
           </button>
-          
+
           {/* Selection mode toggle - only show on board tab */}
           {activeTab === 'board' && (
             <button
@@ -1000,12 +927,11 @@ export function KanbanBoard() {
                   setSelectionMode(true);
                 }
               }}
-              className="inline-flex items-center gap-2 px-3 py-2 text-sm font-medium rounded-lg transition-all"
-              style={{
-                background: selectionMode ? 'rgba(139, 92, 246, 0.2)' : 'var(--bg-tertiary)',
-                color: selectionMode ? '#a78bfa' : 'var(--text-secondary)',
-                border: selectionMode ? '1px solid rgba(139, 92, 246, 0.3)' : '1px solid var(--border-default)',
-              }}
+              className={`btn text-sm ${
+                selectionMode
+                  ? 'bg-chain/20 border-chain/30 text-chain-2'
+                  : 'btn-quiet'
+              }`}
             >
               <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
@@ -1017,12 +943,7 @@ export function KanbanBoard() {
           {/* Settings button */}
           <button
             onClick={() => setSettingsOpen(true)}
-            className="p-2 rounded-lg transition-all"
-            style={{
-              background: 'var(--bg-tertiary)',
-              color: 'var(--text-secondary)',
-              border: '1px solid var(--border-default)',
-            }}
+            className="btn btn-quiet p-2"
             title="Settings"
           >
             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -1035,10 +956,7 @@ export function KanbanBoard() {
       
       {/* Last sync indicator */}
       {syncStatus?.last_sync_time && (
-        <div 
-          className="px-6 py-1 text-xs flex items-center gap-2"
-          style={{ background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-subtle)', color: 'var(--text-muted)' }}
-        >
+        <div className="px-6 py-1 text-xs flex items-center gap-2 bg-surface-1 border-b border-stroke text-ink-3">
           <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
           </svg>
@@ -1114,49 +1032,28 @@ export function KanbanBoard() {
 
       {/* Page-level syncing overlay */}
       {syncing && (
-        <div 
-          className="fixed inset-0 z-50 flex items-center justify-center"
-          style={{ 
-            background: 'rgba(10, 10, 15, 0.85)',
-            backdropFilter: 'blur(4px)',
-          }}
-        >
-          <div 
-            className="flex flex-col items-center gap-6 p-8 rounded-2xl"
-            style={{
-              background: 'var(--bg-secondary)',
-              border: '1px solid var(--border-subtle)',
-              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)',
-            }}
-          >
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-base/85 backdrop-blur-sm">
+          <div className="flex flex-col items-center gap-6 p-8 rounded-2xl bg-surface-1 border border-stroke shadow-2xl">
             <div className="relative">
-              <div 
-                className="w-16 h-16 rounded-full border-4 animate-spin"
-                style={{
-                  borderColor: 'rgba(59, 130, 246, 0.2)',
-                  borderTopColor: '#3b82f6',
-                }}
-              />
-              <div 
-                className="absolute inset-0 flex items-center justify-center"
-              >
-                <svg className="w-6 h-6 text-blue-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <div className="w-16 h-16 rounded-full border-4 animate-spin border-accent/20 border-t-accent" />
+              <div className="absolute inset-0 flex items-center justify-center">
+                <svg className="w-6 h-6 text-accent-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                 </svg>
               </div>
             </div>
             <div className="text-center">
-              <h3 className="text-lg font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+              <h3 className="text-lg font-semibold mb-1 text-ink">
                 Syncing with Bitbucket
               </h3>
-              <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
+              <p className="text-sm text-ink-3">
                 Fetching pull requests and comments...
               </p>
             </div>
             <div className="flex gap-1">
-              <span className="w-2 h-2 rounded-full bg-blue-500 animate-bounce" style={{ animationDelay: '0ms' }} />
-              <span className="w-2 h-2 rounded-full bg-blue-500 animate-bounce" style={{ animationDelay: '150ms' }} />
-              <span className="w-2 h-2 rounded-full bg-blue-500 animate-bounce" style={{ animationDelay: '300ms' }} />
+              <span className="w-2 h-2 rounded-full bg-accent animate-bounce" style={{ animationDelay: '0ms' }} />
+              <span className="w-2 h-2 rounded-full bg-accent animate-bounce" style={{ animationDelay: '150ms' }} />
+              <span className="w-2 h-2 rounded-full bg-accent animate-bounce" style={{ animationDelay: '300ms' }} />
             </div>
           </div>
         </div>
@@ -1164,81 +1061,35 @@ export function KanbanBoard() {
 
       {/* Clear confirmation modal */}
       {showClearConfirm && (
-        <div 
-          className="fixed inset-0 z-50 flex items-center justify-center"
-          style={{ 
-            background: 'rgba(10, 10, 15, 0.85)',
-            backdropFilter: 'blur(4px)',
-          }}
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-base/85 backdrop-blur-sm"
           onClick={handleClearCancel}
         >
-          <div 
-            className="flex flex-col gap-6 p-6 rounded-2xl max-w-md mx-4"
-            style={{
-              background: 'var(--bg-secondary)',
-              border: '1px solid var(--border-subtle)',
-              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)',
-            }}
+          <div
+            className="flex flex-col gap-6 p-6 rounded-2xl max-w-md mx-4 bg-surface-1 border border-stroke shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start gap-4">
-              <div 
-                className="flex-shrink-0 w-12 h-12 rounded-full flex items-center justify-center"
-                style={{ background: 'rgba(239, 68, 68, 0.15)' }}
-              >
-                <svg className="w-6 h-6 text-red-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <div className="flex-shrink-0 w-12 h-12 rounded-full flex items-center justify-center bg-danger/15">
+                <svg className="w-6 h-6 text-danger-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
                 </svg>
               </div>
               <div>
-                <h3 className="text-lg font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+                <h3 className="text-lg font-semibold mb-1 text-ink">
                   Clear All Tasks
                 </h3>
-                <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
+                <p className="text-sm text-ink-3">
                   Are you sure you want to delete all tasks? This action cannot be undone and will remove all PR comments from the board.
                 </p>
               </div>
             </div>
-            
+
             <div className="flex gap-3 justify-end">
-              <button
-                onClick={handleClearCancel}
-                className="px-4 py-2 text-sm font-medium rounded-lg transition-all"
-                style={{
-                  background: 'var(--bg-tertiary)',
-                  color: 'var(--text-secondary)',
-                  border: '1px solid var(--border-default)',
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.background = 'var(--bg-elevated)';
-                  e.currentTarget.style.color = 'var(--text-primary)';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.background = 'var(--bg-tertiary)';
-                  e.currentTarget.style.color = 'var(--text-secondary)';
-                }}
-              >
+              <button onClick={handleClearCancel} className="btn btn-quiet text-sm px-4">
                 Cancel
               </button>
-              <button
-                onClick={handleClearConfirm}
-                className="px-4 py-2 text-sm font-semibold rounded-lg transition-all"
-                style={{
-                  background: 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)',
-                  color: 'white',
-                  boxShadow: '0 2px 12px rgba(239, 68, 68, 0.4)',
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.background = 'linear-gradient(135deg, #f87171 0%, #ef4444 100%)';
-                  e.currentTarget.style.boxShadow = '0 4px 20px rgba(239, 68, 68, 0.5)';
-                  e.currentTarget.style.transform = 'translateY(-1px)';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.background = 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)';
-                  e.currentTarget.style.boxShadow = '0 2px 12px rgba(239, 68, 68, 0.4)';
-                  e.currentTarget.style.transform = 'translateY(0)';
-                }}
-              >
+              <button onClick={handleClearConfirm} className="btn btn-danger text-sm px-4">
                 Delete All
               </button>
             </div>
@@ -1248,86 +1099,40 @@ export function KanbanBoard() {
       
       {/* Floating action bar for bulk actions */}
       {selectionMode && selectedTaskIds.size > 0 && (
-        <div 
-          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 px-6 py-3 rounded-2xl animate-fadeIn"
-          style={{
-            background: 'var(--bg-secondary)',
-            border: '1px solid var(--border-default)',
-            boxShadow: '0 8px 32px rgba(0, 0, 0, 0.4)',
-          }}
-        >
-          <span className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 px-6 py-3 rounded-2xl animate-fadeIn bg-surface-1 border border-stroke-2 shadow-2xl">
+          <span className="text-sm font-medium text-ink">
             {selectedTaskIds.size} task{selectedTaskIds.size !== 1 ? 's' : ''} selected
           </span>
-          
-          <div className="w-px h-6" style={{ background: 'var(--border-default)' }} />
-          
-          <button
-            onClick={handleBulkAccept}
-            disabled={bulkProcessing}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg transition-all"
-            style={{
-              background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
-              color: 'white',
-              opacity: bulkProcessing ? 0.6 : 1,
-            }}
-          >
+
+          <div className="w-px h-6 bg-stroke-2" />
+
+          <button onClick={handleBulkAccept} disabled={bulkProcessing} className="btn btn-ok text-sm">
             <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
             </svg>
             Accept All
           </button>
-          
-          <button
-            onClick={handleBulkReject}
-            disabled={bulkProcessing}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg transition-all"
-            style={{
-              background: 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)',
-              color: 'white',
-              opacity: bulkProcessing ? 0.6 : 1,
-            }}
-          >
+
+          <button onClick={handleBulkReject} disabled={bulkProcessing} className="btn btn-danger text-sm">
             <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
             </svg>
             Reject All
           </button>
-          
-          <button
-            onClick={handleBulkMoveToComments}
-            disabled={bulkProcessing}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg transition-all"
-            style={{
-              background: 'var(--bg-tertiary)',
-              color: 'var(--text-secondary)',
-              border: '1px solid var(--border-default)',
-              opacity: bulkProcessing ? 0.6 : 1,
-            }}
-          >
+
+          <button onClick={handleBulkMoveToComments} disabled={bulkProcessing} className="btn btn-quiet text-sm">
             Move to Comments
           </button>
-          
-          <button
-            onClick={handleBulkArchive}
-            disabled={bulkProcessing}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg transition-all"
-            style={{
-              background: 'var(--bg-tertiary)',
-              color: 'var(--text-secondary)',
-              border: '1px solid var(--border-default)',
-              opacity: bulkProcessing ? 0.6 : 1,
-            }}
-          >
+
+          <button onClick={handleBulkArchive} disabled={bulkProcessing} className="btn btn-quiet text-sm">
             Archive
           </button>
-          
-          <div className="w-px h-6" style={{ background: 'var(--border-default)' }} />
-          
+
+          <div className="w-px h-6 bg-stroke-2" />
+
           <button
             onClick={clearSelection}
-            className="p-1.5 rounded-lg transition-all"
-            style={{ color: 'var(--text-muted)' }}
+            className="p-1.5 rounded-lg transition-colors text-ink-3 hover:text-ink"
             title="Cancel selection"
           >
             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">

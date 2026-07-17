@@ -408,14 +408,7 @@ export function SettingsModal() {
                             <button
                               key={minutes}
                               onClick={() => setSyncInterval(minutes)}
-                              className="px-4 py-2 text-sm font-medium rounded-lg transition-all"
-                              style={{
-                                background: syncInterval === minutes 
-                                  ? 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)'
-                                  : 'var(--bg-elevated)',
-                                color: syncInterval === minutes ? 'white' : 'var(--text-secondary)',
-                                border: `1px solid ${syncInterval === minutes ? 'transparent' : 'var(--border-default)'}`,
-                              }}
+                              className={`btn text-sm px-4 ${syncInterval === minutes ? 'btn-primary' : 'btn-quiet'}`}
                             >
                               {minutes} min
                             </button>
@@ -436,14 +429,7 @@ export function SettingsModal() {
                             <button
                               key={seconds}
                               onClick={() => setStatusPollInterval(seconds)}
-                              className="px-4 py-2 text-sm font-medium rounded-lg transition-all"
-                              style={{
-                                background: statusPollInterval === seconds 
-                                  ? 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)'
-                                  : 'var(--bg-elevated)',
-                                color: statusPollInterval === seconds ? 'white' : 'var(--text-secondary)',
-                                border: `1px solid ${statusPollInterval === seconds ? 'transparent' : 'var(--border-default)'}`,
-                              }}
+                              className={`btn text-sm px-4 ${statusPollInterval === seconds ? 'btn-primary' : 'btn-quiet'}`}
                             >
                               {seconds < 60 ? `${seconds}s` : `${seconds / 60}m`}
                             </button>
@@ -473,12 +459,7 @@ export function SettingsModal() {
                     <button
                       onClick={handleSaveSyncSettings}
                       disabled={saving}
-                      className="w-full py-2.5 text-sm font-semibold rounded-lg transition-all"
-                      style={{
-                        background: 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)',
-                        color: 'white',
-                        opacity: saving ? 0.6 : 1,
-                      }}
+                      className="btn btn-primary w-full text-sm py-2.5"
                     >
                       {saving ? 'Saving...' : 'Save Sync Settings'}
                     </button>
@@ -546,12 +527,7 @@ export function SettingsModal() {
                     <button
                       onClick={handleSaveRepoSettings}
                       disabled={saving}
-                      className="w-full py-2.5 text-sm font-semibold rounded-lg transition-all"
-                      style={{
-                        background: 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)',
-                        color: 'white',
-                        opacity: saving ? 0.6 : 1,
-                      }}
+                      className="btn btn-primary w-full text-sm py-2.5"
                     >
                       {saving ? 'Saving...' : 'Save Repository Settings'}
                     </button>
@@ -703,12 +679,7 @@ export function SettingsModal() {
                             <button
                               onClick={handleAddQuickReply}
                               disabled={saving || !newReplyLabel.trim() || !newReplyMessage.trim()}
-                              className="px-4 py-2 text-sm font-medium rounded-lg transition-all"
-                              style={{
-                                background: 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)',
-                                color: 'white',
-                                opacity: saving || !newReplyLabel.trim() || !newReplyMessage.trim() ? 0.5 : 1,
-                              }}
+                              className="btn btn-primary text-sm px-4"
                             >
                               Add
                             </button>
@@ -891,12 +862,7 @@ export function SettingsModal() {
                             <button
                               onClick={handleConnectBitbucket}
                               disabled={connectingBitbucket}
-                              className="w-full py-2.5 text-sm font-semibold rounded-lg transition-all flex items-center justify-center gap-2"
-                              style={{
-                                background: 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)',
-                                color: 'white',
-                                opacity: connectingBitbucket ? 0.6 : 1,
-                              }}
+                              className="btn btn-primary w-full text-sm py-2.5"
                             >
                               <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
                                 <path d="M2.65 3C1.85 3 1.24 3.63 1.25 4.42V4.48L3.47 17.78C3.57 18.44 4.13 18.94 4.8 18.94H5L5.16 19H19.05L19.21 18.94H19.42C20.08 18.94 20.65 18.42 20.73 17.76L22.97 4.48C23.03 3.89 22.58 3.35 21.99 3.29C21.94 3.29 21.9 3.29 21.85 3.29L2.65 3M14.88 15.23H9.12L7.73 8.73H16.27L14.88 15.23Z" />
@@ -934,11 +900,7 @@ export function SettingsModal() {
                     <div className="pt-4" style={{ borderTop: '1px solid var(--border-subtle)' }}>
                       <button
                         onClick={handleLogout}
-                        className="w-full py-2.5 text-sm font-semibold rounded-lg transition-all"
-                        style={{
-                          background: 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)',
-                          color: 'white',
-                        }}
+                        className="btn btn-danger w-full text-sm py-2.5"
                       >
                         Sign Out
                       </button>

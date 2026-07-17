@@ -48,14 +48,7 @@ export function ReplyPreview({ content, onEdit, onPost }: ReplyPreviewProps) {
             </button>
           )}
           {onPost && (
-            <button
-              onClick={onPost}
-              className="text-xs px-3 py-1 rounded-lg font-medium"
-              style={{
-                background: 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)',
-                color: 'white',
-              }}
-            >
+            <button onClick={onPost} className="btn btn-primary px-3 py-1">
               Post
             </button>
           )}

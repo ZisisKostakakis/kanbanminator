@@ -175,28 +175,7 @@ export function ConflictEditor({
             <button
               onClick={handleAbort}
               disabled={aborting || resolving}
-              className="px-4 py-2 text-sm font-semibold rounded-lg transition-all disabled:opacity-50"
-              style={{
-                background: 'linear-gradient(135deg, rgba(239, 68, 68, 0.2) 0%, rgba(220, 38, 38, 0.2) 100%)',
-                color: '#f87171',
-                border: '1px solid rgba(239, 68, 68, 0.3)',
-              }}
-              onMouseEnter={(e) => {
-                if (!aborting && !resolving) {
-                  e.currentTarget.style.background = 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)';
-                  e.currentTarget.style.color = 'white';
-                  e.currentTarget.style.borderColor = 'transparent';
-                  e.currentTarget.style.boxShadow = '0 4px 16px rgba(239, 68, 68, 0.4)';
-                  e.currentTarget.style.transform = 'translateY(-1px)';
-                }
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.background = 'linear-gradient(135deg, rgba(239, 68, 68, 0.2) 0%, rgba(220, 38, 38, 0.2) 100%)';
-                e.currentTarget.style.color = '#f87171';
-                e.currentTarget.style.borderColor = 'rgba(239, 68, 68, 0.3)';
-                e.currentTarget.style.boxShadow = 'none';
-                e.currentTarget.style.transform = 'translateY(0)';
-              }}
+              className="btn btn-danger text-sm px-4"
             >
               {aborting ? 'Aborting...' : 'Abort Rebase'}
             </button>
@@ -342,74 +321,23 @@ export function ConflictEditor({
                 <button
                   onClick={() => setCurrentFileIndex(Math.max(0, currentFileIndex - 1))}
                   disabled={currentFileIndex === 0}
-                  className="px-3 py-1.5 text-sm font-semibold rounded-lg transition-all disabled:opacity-50"
-                  style={{
-                    background: 'rgba(255, 255, 255, 0.06)',
-                    color: 'var(--text-secondary)',
-                    border: '1px solid rgba(255, 255, 255, 0.1)',
-                  }}
-                  onMouseEnter={(e) => {
-                    if (currentFileIndex !== 0) {
-                      e.currentTarget.style.background = 'rgba(255, 255, 255, 0.12)';
-                      e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.2)';
-                      e.currentTarget.style.color = 'var(--text-primary)';
-                    }
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.background = 'rgba(255, 255, 255, 0.06)';
-                    e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.1)';
-                    e.currentTarget.style.color = 'var(--text-secondary)';
-                  }}
+                  className="btn btn-quiet text-sm"
                 >
                   Previous File
                 </button>
                 <button
                   onClick={() => setCurrentFileIndex(Math.min(conflictState.files.length - 1, currentFileIndex + 1))}
                   disabled={currentFileIndex === conflictState.files.length - 1}
-                  className="px-3 py-1.5 text-sm font-semibold rounded-lg transition-all disabled:opacity-50"
-                  style={{
-                    background: 'rgba(255, 255, 255, 0.06)',
-                    color: 'var(--text-secondary)',
-                    border: '1px solid rgba(255, 255, 255, 0.1)',
-                  }}
-                  onMouseEnter={(e) => {
-                    if (currentFileIndex !== conflictState.files.length - 1) {
-                      e.currentTarget.style.background = 'rgba(255, 255, 255, 0.12)';
-                      e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.2)';
-                      e.currentTarget.style.color = 'var(--text-primary)';
-                    }
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.background = 'rgba(255, 255, 255, 0.06)';
-                    e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.1)';
-                    e.currentTarget.style.color = 'var(--text-secondary)';
-                  }}
+                  className="btn btn-quiet text-sm"
                 >
                   Next File
                 </button>
               </div>
-              
+
               <button
                 onClick={handleResolve}
                 disabled={resolving}
-                className="px-6 py-2 text-sm font-semibold rounded-lg transition-all disabled:opacity-50 flex items-center gap-2"
-                style={{
-                  background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
-                  color: 'white',
-                  boxShadow: '0 2px 8px rgba(16, 185, 129, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.15)',
-                }}
-                onMouseEnter={(e) => {
-                  if (!resolving) {
-                    e.currentTarget.style.background = 'linear-gradient(135deg, #34d399 0%, #10b981 100%)';
-                    e.currentTarget.style.boxShadow = '0 4px 16px rgba(16, 185, 129, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.2)';
-                    e.currentTarget.style.transform = 'translateY(-1px)';
-                  }
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.background = 'linear-gradient(135deg, #10b981 0%, #059669 100%)';
-                  e.currentTarget.style.boxShadow = '0 2px 8px rgba(16, 185, 129, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.15)';
-                  e.currentTarget.style.transform = 'translateY(0)';
-                }}
+                className="btn btn-ok text-sm px-6"
               >
                 {resolving ? (
                   <>

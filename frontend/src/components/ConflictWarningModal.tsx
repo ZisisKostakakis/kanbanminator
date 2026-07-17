@@ -99,25 +99,10 @@ export function ConflictWarningModal({
           className="flex items-center gap-3 p-5"
           style={{ borderTop: '1px solid var(--border-subtle)' }}
         >
-          <button
-            onClick={onClose}
-            className="flex-1 py-2.5 text-sm font-semibold rounded-lg transition-all"
-            style={{
-              background: 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)',
-              color: 'white',
-            }}
-          >
+          <button onClick={onClose} className="btn btn-primary flex-1 text-sm py-2.5">
             Cancel
           </button>
-          <button
-            onClick={onAcceptAnyway}
-            className="flex-1 py-2.5 text-sm font-medium rounded-lg transition-all"
-            style={{
-              background: 'rgba(251, 191, 36, 0.15)',
-              color: '#fcd34d',
-              border: '1px solid rgba(251, 191, 36, 0.3)',
-            }}
-          >
+          <button onClick={onAcceptAnyway} className="btn btn-warn flex-1 text-sm py-2.5">
             Accept Anyway
           </button>
         </div>

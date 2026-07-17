@@ -89,22 +89,7 @@ export function ChainGraphView({ chain, onPRClick, onCascadeRebase }: ChainGraph
         {onCascadeRebase && (
           <button
             onClick={() => onCascadeRebase(chain)}
-            className="px-3 py-1.5 text-xs font-semibold rounded-lg transition-all"
-            style={{
-              background: 'linear-gradient(135deg, #a855f7 0%, #7c3aed 100%)',
-              color: 'white',
-              boxShadow: '0 2px 8px rgba(139, 92, 246, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.15)',
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.background = 'linear-gradient(135deg, #c084fc 0%, #a855f7 100%)';
-              e.currentTarget.style.boxShadow = '0 4px 16px rgba(139, 92, 246, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.2)';
-              e.currentTarget.style.transform = 'translateY(-1px)';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.background = 'linear-gradient(135deg, #a855f7 0%, #7c3aed 100%)';
-              e.currentTarget.style.boxShadow = '0 2px 8px rgba(139, 92, 246, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.15)';
-              e.currentTarget.style.transform = 'translateY(0)';
-            }}
+            className="btn bg-chain/15 border-chain/30 text-chain-2 hover:bg-chain/25"
           >
             Cascade Rebase All
           </button>
