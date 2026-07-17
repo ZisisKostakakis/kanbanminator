@@ -288,48 +288,14 @@ export function SquashModal({ pr, isOpen, onClose, onSuccess, onError }: SquashM
           <button
             onClick={onClose}
             disabled={squashing}
-            className="px-4 py-2 text-sm font-semibold rounded-lg transition-all disabled:opacity-50"
-            style={{
-              background: 'rgba(255, 255, 255, 0.06)',
-              color: 'var(--text-secondary)',
-              border: '1px solid rgba(255, 255, 255, 0.1)',
-            }}
-            onMouseEnter={(e) => {
-              if (!squashing) {
-                e.currentTarget.style.background = 'rgba(255, 255, 255, 0.12)';
-                e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.2)';
-                e.currentTarget.style.color = 'var(--text-primary)';
-              }
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.background = 'rgba(255, 255, 255, 0.06)';
-              e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.1)';
-              e.currentTarget.style.color = 'var(--text-secondary)';
-            }}
+            className="btn btn-quiet text-sm px-4"
           >
             Cancel
           </button>
           <button
             onClick={handleSquash}
             disabled={squashing || loading || !canSquash}
-            className="px-4 py-2 text-sm font-semibold rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-            style={{
-              background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)',
-              color: 'white',
-              boxShadow: '0 2px 8px rgba(245, 158, 11, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.15)',
-            }}
-            onMouseEnter={(e) => {
-              if (!squashing && !loading && canSquash) {
-                e.currentTarget.style.background = 'linear-gradient(135deg, #fbbf24 0%, #f59e0b 100%)';
-                e.currentTarget.style.boxShadow = '0 4px 16px rgba(245, 158, 11, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.2)';
-                e.currentTarget.style.transform = 'translateY(-1px)';
-              }
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.background = 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)';
-              e.currentTarget.style.boxShadow = '0 2px 8px rgba(245, 158, 11, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.15)';
-              e.currentTarget.style.transform = 'translateY(0)';
-            }}
+            className="btn btn-warn text-sm px-4"
           >
             {squashing ? (
               <>

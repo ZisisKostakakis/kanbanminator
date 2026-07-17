@@ -152,40 +152,17 @@ export function CustomInstructionsModal({
           className="flex items-center gap-3 p-5"
           style={{ borderTop: '1px solid var(--border-subtle)' }}
         >
-          <button
-            onClick={onClose}
-            className="px-4 py-2 text-sm font-medium rounded-lg transition-all"
-            style={{
-              background: 'var(--bg-tertiary)',
-              color: 'var(--text-secondary)',
-              border: '1px solid var(--border-default)',
-            }}
-          >
+          <button onClick={onClose} className="btn btn-quiet text-sm px-4">
             Cancel
           </button>
           <div className="flex-1" />
-          <button
-            onClick={handleAcceptWithout}
-            className="px-4 py-2 text-sm font-medium rounded-lg transition-all"
-            style={{
-              background: 'var(--bg-tertiary)',
-              color: '#34d399',
-              border: '1px solid rgba(52, 211, 153, 0.3)',
-            }}
-          >
+          <button onClick={handleAcceptWithout} className="btn btn-ok text-sm px-4">
             Accept
           </button>
           <button
             onClick={handleAccept}
             disabled={!instructions.trim()}
-            className="px-4 py-2 text-sm font-semibold rounded-lg transition-all"
-            style={{
-              background: instructions.trim() 
-                ? 'linear-gradient(135deg, #10b981 0%, #059669 100%)'
-                : 'var(--bg-elevated)',
-              color: instructions.trim() ? 'white' : 'var(--text-muted)',
-              opacity: instructions.trim() ? 1 : 0.5,
-            }}
+            className="btn btn-ok text-sm px-4"
           >
             Accept with Instructions
           </button>

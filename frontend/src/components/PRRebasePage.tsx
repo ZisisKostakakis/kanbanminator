@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import type { RefObject } from 'react';
 import { 
   rebasePR, 
   syncPRWithMain, 
@@ -120,26 +121,26 @@ function BuildStatusIcon({ state }: { state: Build['state'] }) {
   switch (state) {
     case 'SUCCESSFUL':
       return (
-        <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" style={{ color: '#34d399' }}>
+        <svg className="w-3.5 h-3.5 text-ok-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
         </svg>
       );
     case 'FAILED':
       return (
-        <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" style={{ color: '#f87171' }}>
+        <svg className="w-3.5 h-3.5 text-danger-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M6 18L18 6M6 6l12 12" />
         </svg>
       );
     case 'INPROGRESS':
       return (
-        <svg className="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor" style={{ color: '#60a5fa' }}>
+        <svg className="w-3.5 h-3.5 animate-spin text-accent-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
         </svg>
       );
     case 'STOPPED':
     default:
       return (
-        <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" style={{ color: 'var(--text-muted)' }}>
+        <svg className="w-3.5 h-3.5 text-ink-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 10a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1h-4a1 1 0 01-1-1v-4z" />
         </svg>
@@ -147,36 +148,12 @@ function BuildStatusIcon({ state }: { state: Build['state'] }) {
   }
 }
 
-// Get build status styling
-function getBuildStatusStyle(state: Build['state']): { bg: string; text: string; border: string } {
-  switch (state) {
-    case 'SUCCESSFUL':
-      return {
-        bg: 'rgba(16, 185, 129, 0.15)',
-        text: '#34d399',
-        border: 'rgba(16, 185, 129, 0.3)',
-      };
-    case 'FAILED':
-      return {
-        bg: 'rgba(239, 68, 68, 0.15)',
-        text: '#f87171',
-        border: 'rgba(239, 68, 68, 0.3)',
-      };
-    case 'INPROGRESS':
-      return {
-        bg: 'rgba(59, 130, 246, 0.15)',
-        text: '#60a5fa',
-        border: 'rgba(59, 130, 246, 0.3)',
-      };
-    case 'STOPPED':
-    default:
-      return {
-        bg: 'rgba(156, 163, 175, 0.15)',
-        text: 'var(--text-muted)',
-        border: 'rgba(156, 163, 175, 0.3)',
-      };
-  }
-}
+const buildBadgeClass: Record<Build['state'], string> = {
+  SUCCESSFUL: 'badge-green',
+  FAILED: 'badge-red',
+  INPROGRESS: 'badge-blue',
+  STOPPED: 'badge-neutral',
+};
 
 function PRCard({ pr, builds, onRebase, onSyncMain, onSquash, isLoading, isChained, chainDepth = 0, syncOperation, onViewSyncLogs }: PRCardProps) {
   const isSyncing = !!(syncOperation && syncOperation.prId === pr.id && syncOperation.repoSlug === pr.repo_slug &&
@@ -186,20 +163,15 @@ function PRCard({ pr, builds, onRebase, onSyncMain, onSquash, isLoading, isChain
   const prUrl = getBitbucketPrUrl(pr);
   
   return (
-    <div 
-      className="rounded-lg p-4"
+    <div
+      className={`card p-4 ${
+        hasConflicts
+          ? 'border-danger/40 border-l-4 border-l-danger'
+          : needsRebase
+          ? 'border-warn/30 border-l-4 border-l-warn'
+          : ''
+      }`}
       style={{
-        background: 'var(--bg-tertiary)',
-        border: hasConflicts 
-          ? '1px solid rgba(239, 68, 68, 0.4)' 
-          : needsRebase 
-          ? '1px solid rgba(251, 191, 36, 0.3)' 
-          : '1px solid var(--border-subtle)',
-        borderLeft: hasConflicts 
-          ? '4px solid #ef4444' 
-          : needsRebase 
-          ? '4px solid #fbbf24' 
-          : undefined,
         marginLeft: isChained && chainDepth > 0 ? `${chainDepth * 1.5}rem` : undefined,
       }}
     >
@@ -210,12 +182,7 @@ function PRCard({ pr, builds, onRebase, onSyncMain, onSquash, isLoading, isChain
               href={prUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-xs font-mono px-2 py-0.5 rounded hover:opacity-80 transition-opacity"
-              style={{ 
-                background: 'var(--bg-primary)', 
-                color: 'var(--text-muted)',
-                textDecoration: 'none',
-              }}
+              className="tag hover:text-accent-2 no-underline"
               title="Open in Bitbucket"
             >
               {pr.repo_slug}
@@ -224,8 +191,7 @@ function PRCard({ pr, builds, onRebase, onSyncMain, onSquash, isLoading, isChain
               href={prUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-xs hover:text-blue-400 transition-colors"
-              style={{ color: 'var(--text-muted)', textDecoration: 'none' }}
+              className="text-xs text-ink-3 hover:text-accent-2 transition-colors no-underline"
               title="Open PR in Bitbucket"
             >
               #{pr.id}
@@ -234,7 +200,7 @@ function PRCard({ pr, builds, onRebase, onSyncMain, onSquash, isLoading, isChain
               href={prUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-xs opacity-60 hover:opacity-100 hover:text-blue-400 transition-all"
+              className="text-xs text-ink-3 opacity-60 hover:opacity-100 hover:text-accent-2 transition-opacity"
               title="Open in Bitbucket"
             >
               <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -242,14 +208,7 @@ function PRCard({ pr, builds, onRebase, onSyncMain, onSquash, isLoading, isChain
               </svg>
             </a>
             {isChained && (
-              <span 
-                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-medium"
-                style={{
-                  background: 'linear-gradient(135deg, rgba(168, 85, 247, 0.25) 0%, rgba(139, 92, 246, 0.25) 100%)',
-                  color: '#c4b5fd',
-                  border: '1px solid rgba(139, 92, 246, 0.3)',
-                }}
-              >
+              <span className="badge badge-purple">
                 <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
                 </svg>
@@ -257,40 +216,31 @@ function PRCard({ pr, builds, onRebase, onSyncMain, onSquash, isLoading, isChain
               </span>
             )}
           </div>
-          
+
           <a
             href={prUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="font-medium truncate mb-2 block hover:text-blue-400 transition-colors"
-            style={{ color: 'var(--text-primary)', textDecoration: 'none' }}
+            className="font-semibold truncate mb-2 block text-ink hover:text-accent-2 transition-colors no-underline"
           >
             {pr.title}
           </a>
-          
-          <div className="flex items-center gap-4 text-xs" style={{ color: 'var(--text-muted)' }}>
+
+          <div className="flex items-center gap-2 text-xs text-ink-3">
             <span className="flex items-center gap-1">
               <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7l5 5m0 0l-5 5m5-5H6" />
               </svg>
               <span className="font-mono">{pr.source_branch}</span>
             </span>
-            <span style={{ color: 'var(--text-muted)' }}>→</span>
+            <span>→</span>
             <span className="font-mono">{pr.destination_branch}</span>
           </div>
-          
+
           {/* Status badges */}
           <div className="flex items-center gap-2 mt-3 flex-wrap">
             {hasConflicts && (
-              <span 
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold"
-                style={{
-                  background: 'linear-gradient(135deg, rgba(239, 68, 68, 0.25) 0%, rgba(220, 38, 38, 0.25) 100%)',
-                  color: '#f87171',
-                  boxShadow: '0 0 12px rgba(239, 68, 68, 0.2)',
-                  border: '1px solid rgba(239, 68, 68, 0.3)'
-                }}
-              >
+              <span className="badge badge-red">
                 <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
                 </svg>
@@ -298,15 +248,7 @@ function PRCard({ pr, builds, onRebase, onSyncMain, onSquash, isLoading, isChain
               </span>
             )}
             {needsRebase && !hasConflicts && pr.rebase_status.behind_count >= 0 && (
-              <span 
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold"
-                style={{
-                  background: 'linear-gradient(135deg, rgba(251, 191, 36, 0.25) 0%, rgba(245, 158, 11, 0.25) 100%)',
-                  color: '#fcd34d',
-                  boxShadow: '0 0 12px rgba(251, 191, 36, 0.2)',
-                  border: '1px solid rgba(251, 191, 36, 0.3)'
-                }}
-              >
+              <span className="badge badge-yellow">
                 <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                 </svg>
@@ -314,15 +256,7 @@ function PRCard({ pr, builds, onRebase, onSyncMain, onSquash, isLoading, isChain
               </span>
             )}
             {needsRebase && !hasConflicts && pr.rebase_status.behind_count < 0 && (
-              <span 
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold"
-                style={{
-                  background: 'linear-gradient(135deg, rgba(251, 191, 36, 0.25) 0%, rgba(245, 158, 11, 0.25) 100%)',
-                  color: '#fcd34d',
-                  boxShadow: '0 0 12px rgba(251, 191, 36, 0.2)',
-                  border: '1px solid rgba(251, 191, 36, 0.3)'
-                }}
-              >
+              <span className="badge badge-yellow">
                 <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
                 </svg>
@@ -330,15 +264,7 @@ function PRCard({ pr, builds, onRebase, onSyncMain, onSquash, isLoading, isChain
               </span>
             )}
             {!needsRebase && !hasConflicts && (
-              <span 
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold"
-                style={{
-                  background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.25) 0%, rgba(5, 150, 105, 0.25) 100%)',
-                  color: '#34d399',
-                  boxShadow: '0 0 12px rgba(16, 185, 129, 0.2)',
-                  border: '1px solid rgba(16, 185, 129, 0.3)'
-                }}
-              >
+              <span className="badge badge-green">
                 <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
                 </svg>
@@ -346,15 +272,7 @@ function PRCard({ pr, builds, onRebase, onSyncMain, onSquash, isLoading, isChain
               </span>
             )}
             {pr.rebase_status.in_progress && (
-              <span 
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold animate-pulse"
-                style={{
-                  background: 'linear-gradient(135deg, rgba(59, 130, 246, 0.25) 0%, rgba(37, 99, 235, 0.25) 100%)',
-                  color: '#60a5fa',
-                  boxShadow: '0 0 12px rgba(59, 130, 246, 0.2)',
-                  border: '1px solid rgba(59, 130, 246, 0.3)'
-                }}
-              >
+              <span className="badge badge-blue animate-pulse">
                 <svg className="w-3 h-3 animate-spin" fill="none" viewBox="0 0 24 24">
                   <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
                   <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
@@ -363,14 +281,12 @@ function PRCard({ pr, builds, onRebase, onSyncMain, onSquash, isLoading, isChain
               </span>
             )}
           </div>
-          
+
           {/* Build/Pipeline Status */}
           {builds && builds.length > 0 && (
             <div className="flex items-center gap-2 mt-3 flex-wrap">
-              <span className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>Pipelines:</span>
+              <span className="text-xs font-medium text-ink-3">Pipelines:</span>
               {builds.map((build, index) => {
-                const style = getBuildStatusStyle(build.state);
-                
                 // Extract job name from URL if available (e.g., /job/unit-tests/123 -> "unit-tests")
                 let displayName = build.name;
                 if (build.url) {
@@ -378,26 +294,19 @@ function PRCard({ pr, builds, onRebase, onSyncMain, onSquash, isLoading, isChain
                   if (jobMatch && jobMatch[1]) {
                     displayName = jobMatch[1].replace(/-/g, ' ').replace(/_/g, ' ');
                     // Capitalize first letter of each word
-                    displayName = displayName.split(' ').map(word => 
+                    displayName = displayName.split(' ').map(word =>
                       word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()
                     ).join(' ');
                   }
                 }
-                
+
                 return (
                   <a
                     key={build.key || index}
                     href={build.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold transition-all hover:scale-105 hover:shadow-lg"
-                    style={{
-                      background: style.bg,
-                      color: style.text,
-                      border: `1px solid ${style.border}`,
-                      textDecoration: 'none',
-                      boxShadow: `0 2px 8px ${style.border}`,
-                    }}
+                    className={`badge ${buildBadgeClass[build.state] || 'badge-neutral'} hover:brightness-125 transition-[filter] no-underline`}
                     title={build.description || `${displayName} - Click to open in Jenkins`}
                   >
                     <BuildStatusIcon state={build.state} />
@@ -410,38 +319,31 @@ function PRCard({ pr, builds, onRebase, onSyncMain, onSquash, isLoading, isChain
               })}
             </div>
           )}
-          
+
           {/* Sync Progress Indicator */}
           {isSyncing && syncOperation && (
-            <div 
-              className="mt-3 rounded-lg overflow-hidden cursor-pointer"
-              style={{ 
-                background: 'rgba(59, 130, 246, 0.1)',
-                border: '1px solid rgba(59, 130, 246, 0.2)',
-              }}
+            <div
+              className="mt-3 rounded-lg overflow-hidden cursor-pointer bg-accent/10 border border-accent/20"
               onClick={onViewSyncLogs}
             >
               {/* Progress bar */}
-              <div 
-                className="h-1 transition-all duration-500"
-                style={{ 
-                  width: `${syncOperation.progress}%`,
-                  background: 'linear-gradient(90deg, #3b82f6 0%, #2563eb 100%)',
-                }}
+              <div
+                className="h-1 transition-all duration-500 bg-accent"
+                style={{ width: `${syncOperation.progress}%` }}
               />
               <div className="flex items-center justify-between gap-2 text-xs py-2 px-3">
                 <div className="flex items-center gap-2">
-                  <svg className="w-3 h-3 animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor" style={{ color: '#3b82f6' }}>
+                  <svg className="w-3 h-3 animate-spin text-accent" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                   </svg>
-                  <span style={{ color: '#60a5fa' }}>
+                  <span className="text-accent-2">
                     {syncOperation.status === 'starting' && 'Starting sync...'}
                     {syncOperation.status === 'in_progress' && (syncOperation.stage || 'Syncing with main...')}
                   </span>
                 </div>
-                <div className="flex items-center gap-2">
-                  <span style={{ color: 'var(--text-muted)' }}>{syncOperation.progress}%</span>
-                  <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" style={{ color: 'var(--text-muted)' }}>
+                <div className="flex items-center gap-2 text-ink-3">
+                  <span>{syncOperation.progress}%</span>
+                  <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
                   </svg>
@@ -450,86 +352,27 @@ function PRCard({ pr, builds, onRebase, onSyncMain, onSquash, isLoading, isChain
             </div>
           )}
         </div>
-        
+
         {/* Actions */}
         <div className="flex flex-col gap-2">
           <button
             onClick={() => onSyncMain(pr)}
             disabled={isLoading || !!pr.rebase_status.in_progress || isSyncing}
-            className="px-3 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-            style={{
-              background: isSyncing 
-                ? 'rgba(59, 130, 246, 0.2)' 
-                : 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)',
-              color: isSyncing ? '#60a5fa' : 'white',
-              boxShadow: isSyncing 
-                ? 'none' 
-                : '0 2px 8px rgba(59, 130, 246, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.15)',
-            }}
-            onMouseEnter={(e) => {
-              if (!isLoading && !pr.rebase_status.in_progress && !isSyncing) {
-                e.currentTarget.style.background = 'linear-gradient(135deg, #60a5fa 0%, #3b82f6 100%)';
-                e.currentTarget.style.boxShadow = '0 4px 16px rgba(59, 130, 246, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.2)';
-                e.currentTarget.style.transform = 'translateY(-1px)';
-              }
-            }}
-            onMouseLeave={(e) => {
-              if (!isSyncing) {
-                e.currentTarget.style.background = 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)';
-                e.currentTarget.style.boxShadow = '0 2px 8px rgba(59, 130, 246, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.15)';
-                e.currentTarget.style.transform = 'translateY(0)';
-              }
-            }}
+            className="btn btn-primary"
           >
             {isSyncing ? 'Syncing...' : 'Sync with main'}
           </button>
           <button
             onClick={() => onRebase(pr)}
             disabled={isLoading || !needsRebase || pr.rebase_status.in_progress}
-            className="px-3 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-            style={{
-              background: 'rgba(255, 255, 255, 0.06)',
-              color: 'var(--text-secondary)',
-              border: '1px solid rgba(255, 255, 255, 0.1)',
-            }}
-            onMouseEnter={(e) => {
-              if (!isLoading && needsRebase && !pr.rebase_status.in_progress) {
-                e.currentTarget.style.background = 'rgba(255, 255, 255, 0.12)';
-                e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.2)';
-                e.currentTarget.style.color = 'var(--text-primary)';
-                e.currentTarget.style.transform = 'translateY(-1px)';
-              }
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.background = 'rgba(255, 255, 255, 0.06)';
-              e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.1)';
-              e.currentTarget.style.color = 'var(--text-secondary)';
-              e.currentTarget.style.transform = 'translateY(0)';
-            }}
+            className="btn btn-quiet"
           >
             Rebase
           </button>
           <button
             onClick={() => onSquash(pr)}
             disabled={isLoading || pr.rebase_status.in_progress}
-            className="px-3 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-            style={{
-              background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)',
-              color: 'white',
-              boxShadow: '0 2px 8px rgba(245, 158, 11, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.15)',
-            }}
-            onMouseEnter={(e) => {
-              if (!isLoading && !pr.rebase_status.in_progress) {
-                e.currentTarget.style.background = 'linear-gradient(135deg, #fbbf24 0%, #f59e0b 100%)';
-                e.currentTarget.style.boxShadow = '0 4px 16px rgba(245, 158, 11, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.2)';
-                e.currentTarget.style.transform = 'translateY(-1px)';
-              }
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.background = 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)';
-              e.currentTarget.style.boxShadow = '0 2px 8px rgba(245, 158, 11, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.15)';
-              e.currentTarget.style.transform = 'translateY(0)';
-            }}
+            className="btn btn-quiet"
           >
             Squash
           </button>
@@ -556,83 +399,41 @@ function ChainCard({ chain, buildsByPR, onCascadeRebase, onRebase, onSyncMain, o
   const [showGraph, setShowGraph] = useState(false);
   
   return (
-    <div 
-      className="rounded-lg overflow-hidden"
-      style={{
-        background: 'var(--bg-tertiary)',
-        border: '1px solid rgba(139, 92, 246, 0.3)',
-      }}
-    >
+    <div className="rounded-lg overflow-hidden bg-surface-2 border border-chain/30">
       {/* Chain header */}
-      <div 
-        className="flex items-center justify-between p-4 cursor-pointer"
-        style={{
-          background: 'linear-gradient(135deg, rgba(168, 85, 247, 0.1) 0%, rgba(139, 92, 246, 0.1) 100%)',
-        }}
+      <div
+        className="flex items-center justify-between p-4 cursor-pointer bg-chain/10"
         onClick={() => setIsExpanded(!isExpanded)}
       >
         <div className="flex items-center gap-3">
-          <svg 
-            className={`w-4 h-4 transition-transform ${isExpanded ? 'rotate-90' : ''}`}
-            style={{ color: '#a78bfa' }}
-            fill="none" 
-            stroke="currentColor" 
+          <svg
+            className={`w-4 h-4 transition-transform text-chain-2 ${isExpanded ? 'rotate-90' : ''}`}
+            fill="none"
+            stroke="currentColor"
             viewBox="0 0 24 24"
           >
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
           </svg>
           <div>
-            <h3 className="font-medium" style={{ color: 'var(--text-primary)' }}>
+            <h3 className="font-medium text-ink">
               PR Chain ({chain.prs.length} PRs)
             </h3>
-            <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+            <p className="text-xs text-ink-3">
               {chain.prs[0]?.repo_slug} - Root: {chain.prs[0]?.source_branch}
             </p>
           </div>
         </div>
-        
+
         <div className="flex items-center gap-3">
           {chain.needs_cascade_rebase && (
-            <span 
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold"
-              style={{
-                background: 'linear-gradient(135deg, rgba(251, 191, 36, 0.25) 0%, rgba(245, 158, 11, 0.25) 100%)',
-                color: '#fcd34d',
-                border: '1px solid rgba(251, 191, 36, 0.3)'
-              }}
-            >
-              Needs sync
-            </span>
+            <span className="badge badge-yellow">Needs sync</span>
           )}
           <button
             onClick={(e) => {
               e.stopPropagation();
               setShowGraph(!showGraph);
             }}
-            className="px-3 py-1.5 text-xs font-semibold rounded-lg transition-all"
-            style={{
-              background: showGraph 
-                ? 'linear-gradient(135deg, rgba(168, 85, 247, 0.3) 0%, rgba(139, 92, 246, 0.3) 100%)' 
-                : 'rgba(255, 255, 255, 0.06)',
-              color: showGraph ? '#c4b5fd' : 'var(--text-secondary)',
-              border: showGraph 
-                ? '1px solid rgba(139, 92, 246, 0.4)' 
-                : '1px solid rgba(255, 255, 255, 0.1)',
-            }}
-            onMouseEnter={(e) => {
-              if (!showGraph) {
-                e.currentTarget.style.background = 'rgba(255, 255, 255, 0.12)';
-                e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.2)';
-                e.currentTarget.style.color = 'var(--text-primary)';
-              }
-            }}
-            onMouseLeave={(e) => {
-              if (!showGraph) {
-                e.currentTarget.style.background = 'rgba(255, 255, 255, 0.06)';
-                e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.1)';
-                e.currentTarget.style.color = 'var(--text-secondary)';
-              }
-            }}
+            className={`btn ${showGraph ? 'bg-chain/20 border-chain/40 text-chain-2' : 'btn-quiet'}`}
           >
             {showGraph ? 'Hide Graph' : 'Show Graph'}
           </button>
@@ -642,33 +443,16 @@ function ChainCard({ chain, buildsByPR, onCascadeRebase, onRebase, onSyncMain, o
               onCascadeRebase(chain);
             }}
             disabled={isLoading}
-            className="px-3 py-1.5 text-xs font-semibold rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-            style={{
-              background: 'linear-gradient(135deg, #a855f7 0%, #7c3aed 100%)',
-              color: 'white',
-              boxShadow: '0 2px 8px rgba(139, 92, 246, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.15)',
-            }}
-            onMouseEnter={(e) => {
-              if (!isLoading) {
-                e.currentTarget.style.background = 'linear-gradient(135deg, #c084fc 0%, #a855f7 100%)';
-                e.currentTarget.style.boxShadow = '0 4px 16px rgba(139, 92, 246, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.2)';
-                e.currentTarget.style.transform = 'translateY(-1px)';
-              }
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.background = 'linear-gradient(135deg, #a855f7 0%, #7c3aed 100%)';
-              e.currentTarget.style.boxShadow = '0 2px 8px rgba(139, 92, 246, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.15)';
-              e.currentTarget.style.transform = 'translateY(0)';
-            }}
+            className="btn bg-chain/15 border-chain/30 text-chain-2 hover:bg-chain/25"
           >
             Cascade Rebase All
           </button>
         </div>
       </div>
-      
+
       {/* Chain Graph Visualization */}
       {showGraph && (
-        <div className="p-4 border-b border-[var(--border-subtle)]">
+        <div className="p-4 border-b border-stroke">
           <ChainGraphView
             chain={chain}
             onCascadeRebase={onCascadeRebase}
@@ -699,6 +483,193 @@ function ChainCard({ chain, buildsByPR, onCascadeRebase, onRebase, onSyncMain, o
           })}
         </div>
       )}
+    </div>
+  );
+}
+
+interface PipelineStats {
+  total: number;
+  successful: number;
+  failed: number;
+  inProgress: number;
+}
+
+function Notice({ kind, message, onDismiss }: { kind: 'error' | 'success'; message: string; onDismiss: () => void }) {
+  const tone = kind === 'error'
+    ? 'bg-danger/15 border-danger/40 text-danger-2'
+    : 'bg-ok/15 border-ok/40 text-ok-2';
+  return (
+    <div className="max-w-7xl mx-auto px-4 pt-4">
+      <div className={`border px-4 py-3 rounded-lg flex items-center justify-between ${tone}`}>
+        <span>{message}</span>
+        <button onClick={onDismiss} className="opacity-70 hover:opacity-100 transition-opacity">
+          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function StatTiles({ prs, chains, pipelineStats }: { prs: PullRequest[]; chains: PRChain[]; pipelineStats: PipelineStats }) {
+  const pipelineTone = pipelineStats.failed > 0
+    ? 'text-danger-2'
+    : pipelineStats.inProgress > 0
+    ? 'text-accent-2'
+    : 'text-ok-2';
+  const pipelineValue = pipelineStats.failed > 0
+    ? pipelineStats.failed
+    : pipelineStats.inProgress > 0
+    ? pipelineStats.inProgress
+    : pipelineStats.successful;
+  const pipelineLabel = pipelineStats.failed > 0
+    ? 'Failed Pipelines'
+    : pipelineStats.inProgress > 0
+    ? 'Running Pipelines'
+    : pipelineStats.total > 0
+    ? 'Pipelines Passing'
+    : 'No Pipelines';
+
+  return (
+    <div className="grid grid-cols-5 gap-4">
+      <div className="card p-4">
+        <div className="text-2xl font-bold text-ink">{prs.length}</div>
+        <div className="text-sm text-ink-3">Total PRs</div>
+      </div>
+      <div className="card p-4">
+        <div className="text-2xl font-bold text-warn-2">{prs.filter(p => p.rebase_status.needs_rebase).length}</div>
+        <div className="text-sm text-ink-3">Need Rebase</div>
+      </div>
+      <div className="card p-4">
+        <div className="text-2xl font-bold text-danger-2">{prs.filter(p => p.has_conflicts).length}</div>
+        <div className="text-sm text-ink-3">Has Conflicts</div>
+      </div>
+      <div className="card p-4">
+        <div className="text-2xl font-bold text-chain-2">{chains.length}</div>
+        <div className="text-sm text-ink-3">PR Chains</div>
+      </div>
+      <div className="card p-4">
+        <div className="flex items-center gap-2">
+          <div className={`text-2xl font-bold ${pipelineTone}`}>{pipelineValue}</div>
+          {pipelineStats.total > 0 && (
+            <span className="text-xs text-ink-3">/{pipelineStats.total}</span>
+          )}
+        </div>
+        <div className="text-sm text-ink-3">{pipelineLabel}</div>
+      </div>
+    </div>
+  );
+}
+
+function SyncLogsModal({
+  syncOperation,
+  logsRef,
+  onClose,
+}: {
+  syncOperation: SyncOperationState;
+  logsRef: RefObject<HTMLDivElement | null>;
+  onClose: () => void;
+}) {
+  const statusTone = syncOperation.status === 'error'
+    ? { chip: 'bg-danger/10 text-danger-2', bar: 'bg-danger' }
+    : syncOperation.status === 'completed'
+    ? { chip: 'bg-ok/10 text-ok-2', bar: 'bg-ok' }
+    : { chip: 'bg-accent/10 text-accent-2', bar: 'bg-accent' };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-3xl max-h-[80vh] rounded-xl overflow-hidden shadow-2xl bg-surface-1 border border-stroke"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Modal Header */}
+        <div className="flex items-center justify-between px-6 py-4 border-b border-stroke">
+          <div className="flex items-center gap-3">
+            <div className={`p-2 rounded-lg ${statusTone.chip}`}>
+              {syncOperation.status === 'completed' ? (
+                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                </svg>
+              ) : syncOperation.status === 'error' ? (
+                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              ) : (
+                <svg className="w-5 h-5 animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                </svg>
+              )}
+            </div>
+            <div>
+              <h3 className="font-semibold text-ink">
+                Sync with Main - {syncOperation.repoSlug}
+              </h3>
+              <p className="text-sm text-ink-3">
+                PR #{syncOperation.prId} - {syncOperation.stage}
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={onClose}
+            className="p-2 rounded-lg hover:bg-white/10 transition-colors text-ink-3"
+          >
+            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+
+        {/* Progress bar */}
+        <div className="h-1 bg-surface-2">
+          <div
+            className={`h-full transition-all duration-500 ${statusTone.bar}`}
+            style={{ width: `${syncOperation.progress}%` }}
+          />
+        </div>
+
+        {/* Logs */}
+        <div
+          ref={logsRef}
+          className="p-4 overflow-y-auto font-mono text-xs max-h-[400px] bg-base"
+        >
+          {syncOperation.logs.length === 0 ? (
+            <div className="flex items-center gap-2 py-8 justify-center text-ink-3">
+              <svg className="w-4 h-4 animate-pulse" fill="currentColor" viewBox="0 0 8 8">
+                <circle cx="4" cy="4" r="3" />
+              </svg>
+              Waiting for agent output...
+            </div>
+          ) : (
+            <div className="space-y-0.5">
+              {syncOperation.logs.map((log, index) => (
+                <div
+                  key={index}
+                  className={`leading-relaxed break-words ${log.stream_type === 'stderr' ? 'text-danger-2' : 'text-ink-2'}`}
+                >
+                  {log.stream_type === 'stderr' && (
+                    <span className="text-danger mr-1">!</span>
+                  )}
+                  {log.line}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="flex items-center justify-between px-6 py-3 border-t border-stroke bg-surface-2">
+          <span className="text-xs text-ink-3">
+            {syncOperation.logs.length} log entries
+          </span>
+          <span className={`text-xs font-medium px-2 py-1 rounded ${statusTone.chip}`}>
+            {syncOperation.progress}% complete
+          </span>
+        </div>
+      </div>
     </div>
   );
 }
@@ -1024,597 +995,35 @@ export function PRRebasePage({ embedded = false, onNavigateBack }: PRManagerCont
     });
   });
 
-  // For embedded mode (tab), render without the page wrapper and header
-  if (embedded) {
-    return (
-      <div className="flex-1 overflow-auto">
-        {/* Notifications */}
-        {error && (
-          <div className="max-w-7xl mx-auto px-4 pt-4">
-            <div className="bg-red-500/20 border border-red-500/50 text-red-400 px-4 py-3 rounded-lg flex items-center justify-between">
-              <span>{error}</span>
-              <button onClick={() => setError(null)} className="text-red-400 hover:text-red-300">
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                </svg>
-              </button>
-            </div>
-          </div>
-        )}
-        
-        {successMessage && (
-          <div className="max-w-7xl mx-auto px-4 pt-4">
-            <div className="bg-green-500/20 border border-green-500/50 text-green-400 px-4 py-3 rounded-lg flex items-center justify-between">
-              <span>{successMessage}</span>
-              <button onClick={() => setSuccessMessage(null)} className="text-green-400 hover:text-green-300">
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                </svg>
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Main content */}
-        <main className="max-w-7xl mx-auto px-4 py-6">
-          {loading ? (
-            <div className="flex items-center justify-center py-20">
-              <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500"></div>
-            </div>
-          ) : prs.length === 0 ? (
-            <div className="text-center py-20">
-              <svg className="w-16 h-16 mx-auto text-[var(--text-muted)] mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
-              </svg>
-              <h2 className="text-xl font-medium text-[var(--text-primary)] mb-2">No Open PRs</h2>
-              <p className="text-[var(--text-muted)]">You don't have any open pull requests to manage.</p>
-            </div>
-          ) : (
-            <div className="space-y-6">
-              {/* Summary stats */}
-              <div className="grid grid-cols-5 gap-4">
-                <div 
-                  className="rounded-lg p-4"
-                  style={{
-                    background: 'var(--bg-tertiary)',
-                    border: '1px solid var(--border-subtle)',
-                  }}
-                >
-                  <div className="text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>{prs.length}</div>
-                  <div className="text-sm" style={{ color: 'var(--text-muted)' }}>Total PRs</div>
-                </div>
-                <div 
-                  className="rounded-lg p-4"
-                  style={{
-                    background: 'var(--bg-tertiary)',
-                    border: '1px solid rgba(251, 191, 36, 0.2)',
-                  }}
-                >
-                  <div className="text-2xl font-bold" style={{ color: '#fbbf24' }}>{prs.filter(p => p.rebase_status.needs_rebase).length}</div>
-                  <div className="text-sm" style={{ color: 'var(--text-muted)' }}>Need Rebase</div>
-                </div>
-                <div 
-                  className="rounded-lg p-4"
-                  style={{
-                    background: 'var(--bg-tertiary)',
-                    border: '1px solid rgba(239, 68, 68, 0.2)',
-                  }}
-                >
-                  <div className="text-2xl font-bold" style={{ color: '#f87171' }}>{prs.filter(p => p.has_conflicts).length}</div>
-                  <div className="text-sm" style={{ color: 'var(--text-muted)' }}>Has Conflicts</div>
-                </div>
-                <div 
-                  className="rounded-lg p-4"
-                  style={{
-                    background: 'var(--bg-tertiary)',
-                    border: '1px solid rgba(139, 92, 246, 0.2)',
-                  }}
-                >
-                  <div className="text-2xl font-bold" style={{ color: '#a78bfa' }}>{chains.length}</div>
-                  <div className="text-sm" style={{ color: 'var(--text-muted)' }}>PR Chains</div>
-                </div>
-                <div 
-                  className="rounded-lg p-4"
-                  style={{
-                    background: 'var(--bg-tertiary)',
-                    border: pipelineStats.failed > 0 
-                      ? '1px solid rgba(239, 68, 68, 0.3)' 
-                      : pipelineStats.inProgress > 0
-                      ? '1px solid rgba(59, 130, 246, 0.3)'
-                      : '1px solid rgba(16, 185, 129, 0.2)',
-                  }}
-                >
-                  <div className="flex items-center gap-2">
-                    <div 
-                      className="text-2xl font-bold" 
-                      style={{ 
-                        color: pipelineStats.failed > 0 
-                          ? '#f87171' 
-                          : pipelineStats.inProgress > 0
-                          ? '#60a5fa'
-                          : '#34d399'
-                      }}
-                    >
-                      {pipelineStats.failed > 0 
-                        ? pipelineStats.failed 
-                        : pipelineStats.inProgress > 0 
-                        ? pipelineStats.inProgress 
-                        : pipelineStats.successful}
-                    </div>
-                    {pipelineStats.total > 0 && (
-                      <span className="text-xs" style={{ color: 'var(--text-muted)' }}>/{pipelineStats.total}</span>
-                    )}
-                  </div>
-                  <div className="text-sm" style={{ color: 'var(--text-muted)' }}>
-                    {pipelineStats.failed > 0 
-                      ? 'Failed Pipelines' 
-                      : pipelineStats.inProgress > 0 
-                      ? 'Running Pipelines' 
-                      : pipelineStats.total > 0 
-                      ? 'Pipelines Passing'
-                      : 'No Pipelines'}
-                  </div>
-                </div>
-              </div>
-
-              {/* PR Chains */}
-              {chains.length > 0 && (
-                <section>
-                  <h2 className="text-lg font-semibold text-[var(--text-primary)] mb-4">PR Chains</h2>
-                  <div className="space-y-4">
-                    {chains.map(chain => (
-                      <ChainCard
-                        key={chain.id}
-                        chain={chain}
-                        buildsByPR={prBuilds}
-                        onCascadeRebase={handleCascadeRebase}
-                        onRebase={handleRebase}
-                        onSyncMain={handleSyncMain}
-                        onSquash={handleSquash}
-                        isLoading={actionLoading}
-                        syncOperation={syncOperation}
-                        onViewSyncLogs={handleViewSyncLogs}
-                      />
-                    ))}
-                  </div>
-                </section>
-              )}
-
-              {/* Standalone PRs */}
-              {standalone.length > 0 && (
-                <section>
-                  <h2 className="text-lg font-semibold text-[var(--text-primary)] mb-4">
-                    {chains.length > 0 ? 'Standalone PRs' : 'Pull Requests'}
-                  </h2>
-                  <div className="space-y-3">
-                    {standalone.map(pr => {
-                      const prKey = `${pr.repo_slug}_${pr.id}`;
-                      return (
-                        <PRCard
-                          key={pr.id}
-                          pr={pr}
-                          builds={prBuilds[prKey]}
-                          onRebase={handleRebase}
-                          onSyncMain={handleSyncMain}
-                          onSquash={handleSquash}
-                          isLoading={actionLoading}
-                          syncOperation={syncOperation}
-                          onViewSyncLogs={handleViewSyncLogs}
-                        />
-                      );
-                    })}
-                  </div>
-                </section>
-              )}
-            </div>
-          )}
-        </main>
-
-        {/* Squash Modal */}
-        {squashModalPR && (
-          <SquashModal
-            pr={squashModalPR}
-            isOpen={!!squashModalPR}
-            onClose={() => setSquashModalPR(null)}
-            onSuccess={handleSquashSuccess}
-            onError={(err) => setError(err)}
-          />
-        )}
-
-        {/* Conflict Editor */}
-        {conflictPR && (
-          <ConflictEditor
-            repoSlug={conflictPR.repoSlug}
-            prId={conflictPR.prId}
-            isOpen={!!conflictPR}
-            onClose={() => setConflictPR(null)}
-            onResolved={handleConflictResolved}
-            onError={(err) => setError(err)}
-          />
-        )}
-
-        {/* Sync Logs Modal */}
-        {showSyncLogsModal && syncOperation && (
-          <div 
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60"
-            onClick={() => setShowSyncLogsModal(false)}
-          >
-            <div 
-              className="w-full max-w-3xl max-h-[80vh] rounded-xl overflow-hidden shadow-2xl"
-              style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-subtle)' }}
-              onClick={(e) => e.stopPropagation()}
-            >
-              {/* Modal Header */}
-              <div 
-                className="flex items-center justify-between px-6 py-4"
-                style={{ borderBottom: '1px solid var(--border-subtle)' }}
-              >
-                <div className="flex items-center gap-3">
-                  <div 
-                    className="p-2 rounded-lg"
-                    style={{ 
-                      background: syncOperation.status === 'error' 
-                        ? 'rgba(239, 68, 68, 0.1)' 
-                        : syncOperation.status === 'completed'
-                        ? 'rgba(16, 185, 129, 0.1)'
-                        : 'rgba(59, 130, 246, 0.1)' 
-                    }}
-                  >
-                    {syncOperation.status === 'completed' ? (
-                      <svg className="w-5 h-5" style={{ color: '#10b981' }} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                      </svg>
-                    ) : syncOperation.status === 'error' ? (
-                      <svg className="w-5 h-5" style={{ color: '#ef4444' }} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                      </svg>
-                    ) : (
-                      <svg className="w-5 h-5 animate-spin" style={{ color: '#3b82f6' }} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                      </svg>
-                    )}
-                  </div>
-                  <div>
-                    <h3 className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-                      Sync with Main - {syncOperation.repoSlug}
-                    </h3>
-                    <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
-                      PR #{syncOperation.prId} - {syncOperation.stage}
-                    </p>
-                  </div>
-                </div>
-                <button 
-                  onClick={() => setShowSyncLogsModal(false)}
-                  className="p-2 rounded-lg hover:bg-white/10 transition-colors"
-                  style={{ color: 'var(--text-muted)' }}
-                >
-                  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                  </svg>
-                </button>
-              </div>
-              
-              {/* Progress bar */}
-              <div 
-                className="h-1"
-                style={{ background: 'var(--bg-tertiary)' }}
-              >
-                <div 
-                  className="h-full transition-all duration-500"
-                  style={{ 
-                    width: `${syncOperation.progress}%`,
-                    background: syncOperation.status === 'error' 
-                      ? '#ef4444'
-                      : syncOperation.status === 'completed'
-                      ? '#10b981'
-                      : 'linear-gradient(90deg, #3b82f6 0%, #2563eb 100%)',
-                  }}
-                />
-              </div>
-              
-              {/* Logs */}
-              <div 
-                ref={syncLogsRef}
-                className="p-4 overflow-y-auto font-mono text-xs"
-                style={{ 
-                  maxHeight: '400px',
-                  background: 'var(--bg-primary)',
-                }}
-              >
-                {syncOperation.logs.length === 0 ? (
-                  <div 
-                    className="flex items-center gap-2 py-8 justify-center"
-                    style={{ color: 'var(--text-muted)' }}
-                  >
-                    <svg className="w-4 h-4 animate-pulse" fill="currentColor" viewBox="0 0 8 8">
-                      <circle cx="4" cy="4" r="3" />
-                    </svg>
-                    Waiting for agent output...
-                  </div>
-                ) : (
-                  <div className="space-y-0.5">
-                    {syncOperation.logs.map((log, index) => (
-                      <div 
-                        key={index}
-                        className="leading-relaxed"
-                        style={{ 
-                          color: log.stream_type === 'stderr' ? '#f87171' : '#a5b4c6',
-                          wordBreak: 'break-word',
-                        }}
-                      >
-                        {log.stream_type === 'stderr' && (
-                          <span style={{ color: '#ef4444', marginRight: '4px' }}>!</span>
-                        )}
-                        {log.line}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-              
-              {/* Footer */}
-              <div 
-                className="flex items-center justify-between px-6 py-3"
-                style={{ borderTop: '1px solid var(--border-subtle)', background: 'var(--bg-tertiary)' }}
-              >
-                <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                  {syncOperation.logs.length} log entries
-                </span>
-                <span 
-                  className="text-xs font-medium px-2 py-1 rounded"
-                  style={{ 
-                    background: syncOperation.status === 'error' 
-                      ? 'rgba(239, 68, 68, 0.1)' 
-                      : syncOperation.status === 'completed'
-                      ? 'rgba(16, 185, 129, 0.1)'
-                      : 'rgba(59, 130, 246, 0.1)',
-                    color: syncOperation.status === 'error' 
-                      ? '#f87171' 
-                      : syncOperation.status === 'completed'
-                      ? '#34d399'
-                      : '#60a5fa',
-                  }}
-                >
-                  {syncOperation.progress}% complete
-                </span>
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  // Standalone page mode (original)
-  return (
-    <div className="min-h-screen bg-[var(--bg-primary)]">
-      {/* Header */}
-      <header className="sticky top-0 z-50" style={{ background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-subtle)' }}>
-        <div className="max-w-7xl mx-auto px-4 py-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-4">
-              <button
-                onClick={navigateToBoard}
-                className="flex items-center gap-2 transition-colors"
-                style={{ color: 'var(--text-muted)' }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.color = 'var(--text-primary)';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.color = 'var(--text-muted)';
-                }}
-              >
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
-                </svg>
-                Back to Board
-              </button>
-              <div className="w-px h-6" style={{ background: 'var(--border-subtle)' }} />
-              <h1 className="text-xl font-semibold" style={{ color: 'var(--text-primary)' }}>PR Rebase Manager</h1>
-            </div>
-            
-            <div className="flex items-center gap-3">
-              <button
-                onClick={handleRefresh}
-                disabled={loading || actionLoading || syncing}
-                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-                style={{
-                  background: syncing 
-                    ? 'rgba(59, 130, 246, 0.2)' 
-                    : 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)',
-                  color: syncing ? '#60a5fa' : 'white',
-                  boxShadow: syncing 
-                    ? 'none' 
-                    : '0 2px 12px rgba(59, 130, 246, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.15)',
-                }}
-                onMouseEnter={(e) => {
-                  if (!loading && !actionLoading && !syncing) {
-                    e.currentTarget.style.background = 'linear-gradient(135deg, #60a5fa 0%, #3b82f6 100%)';
-                    e.currentTarget.style.boxShadow = '0 4px 20px rgba(59, 130, 246, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.2)';
-                    e.currentTarget.style.transform = 'translateY(-1px)';
-                  }
-                }}
-                onMouseLeave={(e) => {
-                  if (!syncing) {
-                    e.currentTarget.style.background = 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)';
-                    e.currentTarget.style.boxShadow = '0 2px 12px rgba(59, 130, 246, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.15)';
-                    e.currentTarget.style.transform = 'translateY(0)';
-                  }
-                }}
-              >
-                <svg className={`w-4 h-4 ${syncing || prDataLoading ? 'animate-spin' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                </svg>
-                {syncing ? 'Syncing...' : 'Sync'}
-              </button>
-            </div>
-          </div>
-        </div>
-        
-        {/* Sync status indicator */}
-        {(prLastSyncTime || syncStatus?.last_sync_time) && (
-          <div 
-            className="px-4 py-1 text-xs flex items-center gap-2"
-            style={{ background: 'var(--bg-primary)', borderTop: '1px solid var(--border-subtle)', color: 'var(--text-muted)' }}
-          >
-            <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
-            Last synced: {prLastSyncTime 
-              ? prLastSyncTime.toLocaleTimeString() 
-              : syncStatus?.last_sync_time 
-                ? new Date(syncStatus.last_sync_time).toLocaleTimeString()
-                : 'Never'
-            }
-            {settings.sync_enabled && syncStatus?.next_sync_time && (
-              <span> · Next: {new Date(syncStatus.next_sync_time).toLocaleTimeString()}</span>
-            )}
-            {settings.sync_enabled && (
-              <span 
-                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs"
-                style={{ background: 'rgba(16, 185, 129, 0.15)', color: '#34d399' }}
-              >
-                <span className="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse" />
-                Auto-sync
-              </span>
-            )}
-          </div>
-        )}
-      </header>
-
+  // Shared between embedded (tab) and standalone modes
+  const content = (
+    <>
       {/* Notifications */}
-      {error && (
-        <div className="max-w-7xl mx-auto px-4 pt-4">
-          <div className="bg-red-500/20 border border-red-500/50 text-red-400 px-4 py-3 rounded-lg flex items-center justify-between">
-            <span>{error}</span>
-            <button onClick={() => setError(null)} className="text-red-400 hover:text-red-300">
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            </button>
-          </div>
-        </div>
-      )}
-      
-      {successMessage && (
-        <div className="max-w-7xl mx-auto px-4 pt-4">
-          <div className="bg-green-500/20 border border-green-500/50 text-green-400 px-4 py-3 rounded-lg flex items-center justify-between">
-            <span>{successMessage}</span>
-            <button onClick={() => setSuccessMessage(null)} className="text-green-400 hover:text-green-300">
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            </button>
-          </div>
-        </div>
-      )}
+      {error && <Notice kind="error" message={error} onDismiss={() => setError(null)} />}
+      {successMessage && <Notice kind="success" message={successMessage} onDismiss={() => setSuccessMessage(null)} />}
 
       {/* Main content */}
       <main className="max-w-7xl mx-auto px-4 py-6">
         {loading ? (
           <div className="flex items-center justify-center py-20">
-            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500"></div>
+            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-accent"></div>
           </div>
         ) : prs.length === 0 ? (
           <div className="text-center py-20">
-            <svg className="w-16 h-16 mx-auto text-[var(--text-muted)] mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <svg className="w-16 h-16 mx-auto text-ink-3 mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
             </svg>
-            <h2 className="text-xl font-medium text-[var(--text-primary)] mb-2">No Open PRs</h2>
-            <p className="text-[var(--text-muted)]">You don't have any open pull requests to manage.</p>
+            <h2 className="text-xl font-medium text-ink mb-2">No Open PRs</h2>
+            <p className="text-ink-3">You don't have any open pull requests to manage.</p>
           </div>
         ) : (
           <div className="space-y-6">
-            {/* Summary stats */}
-            <div className="grid grid-cols-5 gap-4">
-              <div 
-                className="rounded-lg p-4"
-                style={{
-                  background: 'var(--bg-tertiary)',
-                  border: '1px solid var(--border-subtle)',
-                }}
-              >
-                <div className="text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>{prs.length}</div>
-                <div className="text-sm" style={{ color: 'var(--text-muted)' }}>Total PRs</div>
-              </div>
-              <div 
-                className="rounded-lg p-4"
-                style={{
-                  background: 'var(--bg-tertiary)',
-                  border: '1px solid rgba(251, 191, 36, 0.2)',
-                }}
-              >
-                <div className="text-2xl font-bold" style={{ color: '#fbbf24' }}>{prs.filter(p => p.rebase_status.needs_rebase).length}</div>
-                <div className="text-sm" style={{ color: 'var(--text-muted)' }}>Need Rebase</div>
-              </div>
-              <div 
-                className="rounded-lg p-4"
-                style={{
-                  background: 'var(--bg-tertiary)',
-                  border: '1px solid rgba(239, 68, 68, 0.2)',
-                }}
-              >
-                <div className="text-2xl font-bold" style={{ color: '#f87171' }}>{prs.filter(p => p.has_conflicts).length}</div>
-                <div className="text-sm" style={{ color: 'var(--text-muted)' }}>Has Conflicts</div>
-              </div>
-              <div 
-                className="rounded-lg p-4"
-                style={{
-                  background: 'var(--bg-tertiary)',
-                  border: '1px solid rgba(139, 92, 246, 0.2)',
-                }}
-              >
-                <div className="text-2xl font-bold" style={{ color: '#a78bfa' }}>{chains.length}</div>
-                <div className="text-sm" style={{ color: 'var(--text-muted)' }}>PR Chains</div>
-              </div>
-              <div 
-                className="rounded-lg p-4"
-                style={{
-                  background: 'var(--bg-tertiary)',
-                  border: pipelineStats.failed > 0 
-                    ? '1px solid rgba(239, 68, 68, 0.3)' 
-                    : pipelineStats.inProgress > 0
-                    ? '1px solid rgba(59, 130, 246, 0.3)'
-                    : '1px solid rgba(16, 185, 129, 0.2)',
-                }}
-              >
-                <div className="flex items-center gap-2">
-                  <div 
-                    className="text-2xl font-bold" 
-                    style={{ 
-                      color: pipelineStats.failed > 0 
-                        ? '#f87171' 
-                        : pipelineStats.inProgress > 0
-                        ? '#60a5fa'
-                        : '#34d399'
-                    }}
-                  >
-                    {pipelineStats.failed > 0 
-                      ? pipelineStats.failed 
-                      : pipelineStats.inProgress > 0 
-                      ? pipelineStats.inProgress 
-                      : pipelineStats.successful}
-                  </div>
-                  {pipelineStats.total > 0 && (
-                    <span className="text-xs" style={{ color: 'var(--text-muted)' }}>/{pipelineStats.total}</span>
-                  )}
-                </div>
-                <div className="text-sm" style={{ color: 'var(--text-muted)' }}>
-                  {pipelineStats.failed > 0 
-                    ? 'Failed Pipelines' 
-                    : pipelineStats.inProgress > 0 
-                    ? 'Running Pipelines' 
-                    : pipelineStats.total > 0 
-                    ? 'Pipelines Passing'
-                    : 'No Pipelines'}
-                </div>
-              </div>
-            </div>
+            <StatTiles prs={prs} chains={chains} pipelineStats={pipelineStats} />
 
             {/* PR Chains */}
             {chains.length > 0 && (
               <section>
-                <h2 className="text-lg font-semibold text-[var(--text-primary)] mb-4">PR Chains</h2>
+                <h2 className="text-lg font-semibold text-ink mb-4">PR Chains</h2>
                 <div className="space-y-4">
                   {chains.map(chain => (
                     <ChainCard
@@ -1637,7 +1046,7 @@ export function PRRebasePage({ embedded = false, onNavigateBack }: PRManagerCont
             {/* Standalone PRs */}
             {standalone.length > 0 && (
               <section>
-                <h2 className="text-lg font-semibold text-[var(--text-primary)] mb-4">
+                <h2 className="text-lg font-semibold text-ink mb-4">
                   {chains.length > 0 ? 'Standalone PRs' : 'Pull Requests'}
                 </h2>
                 <div className="space-y-3">
@@ -1689,152 +1098,82 @@ export function PRRebasePage({ embedded = false, onNavigateBack }: PRManagerCont
 
       {/* Sync Logs Modal */}
       {showSyncLogsModal && syncOperation && (
-        <div 
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60"
-          onClick={() => setShowSyncLogsModal(false)}
-        >
-          <div 
-            className="w-full max-w-3xl max-h-[80vh] rounded-xl overflow-hidden shadow-2xl"
-            style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-subtle)' }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Modal Header */}
-            <div 
-              className="flex items-center justify-between px-6 py-4"
-              style={{ borderBottom: '1px solid var(--border-subtle)' }}
-            >
-              <div className="flex items-center gap-3">
-                <div 
-                  className="p-2 rounded-lg"
-                  style={{ 
-                    background: syncOperation.status === 'error' 
-                      ? 'rgba(239, 68, 68, 0.1)' 
-                      : syncOperation.status === 'completed'
-                      ? 'rgba(16, 185, 129, 0.1)'
-                      : 'rgba(59, 130, 246, 0.1)' 
-                  }}
-                >
-                  {syncOperation.status === 'completed' ? (
-                    <svg className="w-5 h-5" style={{ color: '#10b981' }} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                    </svg>
-                  ) : syncOperation.status === 'error' ? (
-                    <svg className="w-5 h-5" style={{ color: '#ef4444' }} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                    </svg>
-                  ) : (
-                    <svg className="w-5 h-5 animate-spin" style={{ color: '#3b82f6' }} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                    </svg>
-                  )}
-                </div>
-                <div>
-                  <h3 className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-                    Sync with Main - {syncOperation.repoSlug}
-                  </h3>
-                  <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
-                    PR #{syncOperation.prId} - {syncOperation.stage}
-                  </p>
-                </div>
-              </div>
-              <button 
-                onClick={() => setShowSyncLogsModal(false)}
-                className="p-2 rounded-lg hover:bg-white/10 transition-colors"
-                style={{ color: 'var(--text-muted)' }}
+        <SyncLogsModal
+          syncOperation={syncOperation}
+          logsRef={syncLogsRef}
+          onClose={() => setShowSyncLogsModal(false)}
+        />
+      )}
+    </>
+  );
+
+  // Embedded mode (tab): no page wrapper or header
+  if (embedded) {
+    return <div className="flex-1 overflow-auto">{content}</div>;
+  }
+
+  // Standalone page mode
+  return (
+    <div className="min-h-screen bg-base">
+      {/* Header */}
+      <header className="sticky top-0 z-50 bg-surface-1 border-b border-stroke">
+        <div className="max-w-7xl mx-auto px-4 py-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-4">
+              <button
+                onClick={navigateToBoard}
+                className="flex items-center gap-2 transition-colors text-ink-3 hover:text-ink"
               >
-                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
                 </svg>
+                Back to Board
               </button>
+              <div className="w-px h-6 bg-stroke" />
+              <h1 className="text-xl font-semibold text-ink">PR Rebase Manager</h1>
             </div>
-            
-            {/* Progress bar */}
-            <div 
-              className="h-1"
-              style={{ background: 'var(--bg-tertiary)' }}
-            >
-              <div 
-                className="h-full transition-all duration-500"
-                style={{ 
-                  width: `${syncOperation.progress}%`,
-                  background: syncOperation.status === 'error' 
-                    ? '#ef4444'
-                    : syncOperation.status === 'completed'
-                    ? '#10b981'
-                    : 'linear-gradient(90deg, #3b82f6 0%, #2563eb 100%)',
-                }}
-              />
-            </div>
-            
-            {/* Logs */}
-            <div 
-              ref={syncLogsRef}
-              className="p-4 overflow-y-auto font-mono text-xs"
-              style={{ 
-                maxHeight: '400px',
-                background: 'var(--bg-primary)',
-              }}
-            >
-              {syncOperation.logs.length === 0 ? (
-                <div 
-                  className="flex items-center gap-2 py-8 justify-center"
-                  style={{ color: 'var(--text-muted)' }}
-                >
-                  <svg className="w-4 h-4 animate-pulse" fill="currentColor" viewBox="0 0 8 8">
-                    <circle cx="4" cy="4" r="3" />
-                  </svg>
-                  Waiting for agent output...
-                </div>
-              ) : (
-                <div className="space-y-0.5">
-                  {syncOperation.logs.map((log, index) => (
-                    <div 
-                      key={index}
-                      className="leading-relaxed"
-                      style={{ 
-                        color: log.stream_type === 'stderr' ? '#f87171' : '#a5b4c6',
-                        wordBreak: 'break-word',
-                      }}
-                    >
-                      {log.stream_type === 'stderr' && (
-                        <span style={{ color: '#ef4444', marginRight: '4px' }}>!</span>
-                      )}
-                      {log.line}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-            
-            {/* Footer */}
-            <div 
-              className="flex items-center justify-between px-6 py-3"
-              style={{ borderTop: '1px solid var(--border-subtle)', background: 'var(--bg-tertiary)' }}
-            >
-              <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                {syncOperation.logs.length} log entries
-              </span>
-              <span 
-                className="text-xs font-medium px-2 py-1 rounded"
-                style={{ 
-                  background: syncOperation.status === 'error' 
-                    ? 'rgba(239, 68, 68, 0.1)' 
-                    : syncOperation.status === 'completed'
-                    ? 'rgba(16, 185, 129, 0.1)'
-                    : 'rgba(59, 130, 246, 0.1)',
-                  color: syncOperation.status === 'error' 
-                    ? '#f87171' 
-                    : syncOperation.status === 'completed'
-                    ? '#34d399'
-                    : '#60a5fa',
-                }}
+
+            <div className="flex items-center gap-3">
+              <button
+                onClick={handleRefresh}
+                disabled={loading || actionLoading || syncing}
+                className="btn btn-primary text-sm px-4"
               >
-                {syncOperation.progress}% complete
-              </span>
+                <svg className={`w-4 h-4 ${syncing || prDataLoading ? 'animate-spin' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                </svg>
+                {syncing ? 'Syncing...' : 'Sync'}
+              </button>
             </div>
           </div>
         </div>
-      )}
+
+        {/* Sync status indicator */}
+        {(prLastSyncTime || syncStatus?.last_sync_time) && (
+          <div className="px-4 py-1 text-xs flex items-center gap-2 bg-base border-t border-stroke text-ink-3">
+            <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            Last synced: {prLastSyncTime
+              ? prLastSyncTime.toLocaleTimeString()
+              : syncStatus?.last_sync_time
+                ? new Date(syncStatus.last_sync_time).toLocaleTimeString()
+                : 'Never'
+            }
+            {settings.sync_enabled && syncStatus?.next_sync_time && (
+              <span> · Next: {new Date(syncStatus.next_sync_time).toLocaleTimeString()}</span>
+            )}
+            {settings.sync_enabled && (
+              <span className="badge badge-green">
+                <span className="w-1.5 h-1.5 rounded-full bg-ok-2 animate-pulse" />
+                Auto-sync
+              </span>
+            )}
+          </div>
+        )}
+      </header>
+
+      {content}
     </div>
   );
 }

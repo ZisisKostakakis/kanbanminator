@@ -29,42 +29,12 @@ interface KanbanColumnProps {
   focusedTaskId: string | null;
 }
 
-const colorConfig: Record<string, { dot: string; dotShadow: string; accent: string; glow: string; textColor: string }> = {
-  gray: { 
-    dot: 'bg-slate-400', 
-    dotShadow: '0 0 8px rgba(148, 163, 184, 0.6)',
-    accent: 'linear-gradient(135deg, rgba(148, 163, 184, 0.15) 0%, rgba(100, 116, 139, 0.15) 100%)',
-    glow: 'rgba(148, 163, 184, 0.08)',
-    textColor: '#94a3b8'
-  },
-  blue: { 
-    dot: 'bg-blue-500', 
-    dotShadow: '0 0 8px rgba(59, 130, 246, 0.6)',
-    accent: 'linear-gradient(135deg, rgba(59, 130, 246, 0.15) 0%, rgba(37, 99, 235, 0.15) 100%)',
-    glow: 'rgba(59, 130, 246, 0.08)',
-    textColor: '#60a5fa'
-  },
-  yellow: { 
-    dot: 'bg-amber-500', 
-    dotShadow: '0 0 8px rgba(245, 158, 11, 0.6)',
-    accent: 'linear-gradient(135deg, rgba(251, 191, 36, 0.15) 0%, rgba(245, 158, 11, 0.15) 100%)',
-    glow: 'rgba(245, 158, 11, 0.08)',
-    textColor: '#fbbf24'
-  },
-  purple: { 
-    dot: 'bg-purple-500', 
-    dotShadow: '0 0 8px rgba(139, 92, 246, 0.6)',
-    accent: 'linear-gradient(135deg, rgba(168, 85, 247, 0.15) 0%, rgba(139, 92, 246, 0.15) 100%)',
-    glow: 'rgba(139, 92, 246, 0.08)',
-    textColor: '#a78bfa'
-  },
-  green: { 
-    dot: 'bg-emerald-500', 
-    dotShadow: '0 0 8px rgba(16, 185, 129, 0.6)',
-    accent: 'linear-gradient(135deg, rgba(16, 185, 129, 0.15) 0%, rgba(5, 150, 105, 0.15) 100%)',
-    glow: 'rgba(16, 185, 129, 0.08)',
-    textColor: '#34d399'
-  },
+const colorConfig: Record<string, { dot: string; count: string; text: string; dragOver: string }> = {
+  gray: { dot: 'bg-slate-400', count: 'badge-neutral', text: 'text-ink-2', dragOver: 'bg-white/[0.03]' },
+  blue: { dot: 'bg-accent', count: 'badge-blue', text: 'text-accent-2', dragOver: 'bg-accent/5' },
+  yellow: { dot: 'bg-warn', count: 'badge-yellow', text: 'text-warn-2', dragOver: 'bg-warn/5' },
+  purple: { dot: 'bg-chain', count: 'badge-purple', text: 'text-chain-2', dragOver: 'bg-chain/5' },
+  green: { dot: 'bg-ok', count: 'badge-green', text: 'text-ok-2', dragOver: 'bg-ok/5' },
 };
 
 export function KanbanColumn({
@@ -178,23 +148,11 @@ export function KanbanColumn({
   let globalIndex = 0;
 
   return (
-    <div 
-      className="flex flex-col w-80 min-w-[320px] rounded-xl overflow-hidden"
-      style={{ 
-        background: 'var(--bg-secondary)',
-        border: '1px solid var(--border-subtle)'
-      }}
-    >
+    <div className="flex flex-col w-80 min-w-[320px] shrink-0 rounded-xl overflow-hidden bg-surface-1 border border-stroke">
       {/* Column header */}
-      <div 
-        className="flex items-center gap-3 px-4 py-3"
-        style={{ borderBottom: '1px solid var(--border-subtle)' }}
-      >
-        <div 
-          className={`w-2.5 h-2.5 rounded-full ${colors.dot}`} 
-          style={{ boxShadow: colors.dotShadow }}
-        />
-        <h3 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>{title}</h3>
+      <div className="flex items-center gap-3 px-4 py-3 border-b border-stroke">
+        <div className={`w-2 h-2 rounded-full ${colors.dot}`} />
+        <h3 className="text-sm font-semibold text-ink">{title}</h3>
         
         {/* Collapse/Expand buttons - only show when grouped and has tasks */}
         {groupedTasks && groupedTasks.length > 0 && (
@@ -202,10 +160,7 @@ export function KanbanColumn({
             <button
               onClick={expandAll}
               disabled={allExpanded}
-              className="p-1 rounded transition-colors disabled:opacity-30"
-              style={{ 
-                color: allExpanded ? 'var(--text-muted)' : 'var(--text-secondary)',
-              }}
+              className="p-1 rounded transition-colors disabled:opacity-30 text-ink-2 hover:text-ink"
               title="Expand all groups"
             >
               <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -215,10 +170,7 @@ export function KanbanColumn({
             <button
               onClick={collapseAll}
               disabled={allCollapsed}
-              className="p-1 rounded transition-colors disabled:opacity-30"
-              style={{ 
-                color: allCollapsed ? 'var(--text-muted)' : 'var(--text-secondary)',
-              }}
+              className="p-1 rounded transition-colors disabled:opacity-30 text-ink-2 hover:text-ink"
               title="Collapse all groups"
             >
               <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -228,14 +180,7 @@ export function KanbanColumn({
           </div>
         )}
         
-        <span 
-          className={`text-xs font-semibold px-2.5 py-1 rounded-full ${groupedTasks && groupedTasks.length > 0 ? '' : 'ml-auto'}`}
-          style={{ 
-            background: colors.accent,
-            color: colors.textColor,
-            boxShadow: `0 0 10px ${colors.glow}`
-          }}
-        >
+        <span className={`badge ${colors.count} ${groupedTasks && groupedTasks.length > 0 ? '' : 'ml-auto'}`}>
           {tasks.length}
         </span>
       </div>
@@ -246,17 +191,12 @@ export function KanbanColumn({
           <div
             ref={provided.innerRef}
             {...provided.droppableProps}
-            className="flex-1 p-3 overflow-y-auto min-h-[200px]"
-            style={{
-              background: snapshot.isDraggingOver ? colors.glow : 'transparent',
-              transition: 'background 200ms ease'
-            }}
+            className={`flex-1 p-3 overflow-y-auto min-h-[200px] transition-colors duration-200 ${
+              snapshot.isDraggingOver ? colors.dragOver : ''
+            }`}
           >
             {tasks.length === 0 ? (
-              <div 
-                className="flex flex-col items-center justify-center py-12 px-4"
-                style={{ color: 'var(--text-muted)' }}
-              >
+              <div className="flex flex-col items-center justify-center py-12 px-4 text-ink-3">
                 <svg className="w-10 h-10 mb-3 opacity-30" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
                 </svg>
@@ -275,29 +215,22 @@ export function KanbanColumn({
                   return (
                     <div key={group.key} className="space-y-2">
                       {/* Group header */}
-                      <div
-                        className="w-full rounded-lg overflow-hidden"
-                        style={{ 
-                          background: 'var(--bg-elevated)',
-                          border: '1px solid var(--border-subtle)',
-                        }}
-                      >
+                      <div className="w-full rounded-lg overflow-hidden bg-surface-3 border border-stroke">
                         <button
                           onClick={() => toggleGroup(group.key)}
                           className="w-full flex items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-white/5"
                         >
-                          <svg 
-                            className={`w-3 h-3 flex-shrink-0 transition-transform ${isCollapsed ? '' : 'rotate-90'}`}
-                            style={{ color: 'var(--text-muted)' }}
-                            fill="none" 
-                            viewBox="0 0 24 24" 
+                          <svg
+                            className={`w-3 h-3 flex-shrink-0 transition-transform text-ink-3 ${isCollapsed ? '' : 'rotate-90'}`}
+                            fill="none"
+                            viewBox="0 0 24 24"
                             stroke="currentColor"
                           >
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
                           </svg>
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-2">
-                              <span className="text-xs font-medium" style={{ color: colors.textColor }}>
+                              <span className={`text-xs font-medium ${colors.text}`}>
                                 {group.displayName}
                               </span>
                               {prUrl && (
@@ -306,7 +239,7 @@ export function KanbanColumn({
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   onClick={(e) => e.stopPropagation()}
-                                  className="text-xs opacity-60 hover:opacity-100 hover:text-blue-400"
+                                  className="text-xs text-ink-3 opacity-60 hover:opacity-100 hover:text-accent-2"
                                   title="Open PR in Bitbucket"
                                 >
                                   <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -316,18 +249,12 @@ export function KanbanColumn({
                               )}
                             </div>
                             {group.prTitle && (
-                              <p className="text-xs truncate mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                              <p className="text-xs truncate mt-0.5 text-ink-3">
                                 {group.prTitle}
                               </p>
                             )}
                           </div>
-                          <span 
-                            className="text-xs px-2 py-0.5 rounded-full flex-shrink-0"
-                            style={{ 
-                              background: colors.accent,
-                              color: colors.textColor,
-                            }}
-                          >
+                          <span className={`badge ${colors.count} flex-shrink-0`}>
                             {group.tasks.length} {group.tasks.length === 1 ? 'comment' : 'comments'}
                           </span>
                         </button>

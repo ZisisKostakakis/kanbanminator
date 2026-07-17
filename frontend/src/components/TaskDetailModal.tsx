@@ -332,12 +332,9 @@ export function TaskDetailModal({
                 className="h-2 rounded-full overflow-hidden mb-3"
                 style={{ background: 'rgba(0, 0, 0, 0.2)' }}
               >
-                <div 
-                  className="h-full rounded-full transition-all duration-500"
-                  style={{ 
-                    width: `${progress}%`,
-                    background: 'linear-gradient(90deg, #fbbf24 0%, #f59e0b 100%)',
-                  }}
+                <div
+                  className="h-full rounded-full transition-all duration-500 bg-warn"
+                  style={{ width: `${progress}%` }}
                 />
               </div>
               
@@ -506,16 +503,7 @@ export function TaskDetailModal({
                       }}
                     />
                     <div className="flex gap-2">
-                      <button
-                        onClick={handleSaveDraft}
-                        disabled={saving}
-                        className="px-3 py-1.5 text-xs font-medium rounded-lg"
-                        style={{
-                          background: 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)',
-                          color: 'white',
-                          opacity: saving ? 0.5 : 1,
-                        }}
-                      >
+                      <button onClick={handleSaveDraft} disabled={saving} className="btn btn-primary">
                         {saving ? 'Saving...' : 'Save'}
                       </button>
                       <button
@@ -523,11 +511,7 @@ export function TaskDetailModal({
                           setEditingDraft(false);
                           setDraftMessage(task.proposed_changes?.draft_message || '');
                         }}
-                        className="px-3 py-1.5 text-xs rounded-lg"
-                        style={{
-                          background: 'var(--bg-elevated)',
-                          color: 'var(--text-secondary)',
-                        }}
+                        className="btn btn-quiet"
                       >
                         Cancel
                       </button>
@@ -754,13 +738,7 @@ export function TaskDetailModal({
                     <button
                       onClick={handleSendCustomReply}
                       disabled={sendingReply || !customReplyMessage.trim()}
-                      className="flex-1 inline-flex items-center justify-center gap-2 py-2 px-4 font-medium rounded-lg transition-all text-sm"
-                      style={{
-                        background: 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)',
-                        color: 'white',
-                        opacity: sendingReply || !customReplyMessage.trim() ? 0.5 : 1,
-                        boxShadow: '0 2px 8px rgba(99, 102, 241, 0.3)',
-                      }}
+                      className="btn btn-primary flex-1 text-sm"
                     >
                       <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
@@ -772,11 +750,7 @@ export function TaskDetailModal({
                         setShowCustomReply(false);
                         setCustomReplyMessage('');
                       }}
-                      className="px-4 py-2 text-sm rounded-lg"
-                      style={{
-                        background: 'var(--bg-elevated)',
-                        color: 'var(--text-secondary)',
-                      }}
+                      className="btn btn-quiet text-sm px-4"
                     >
                       Cancel
                     </button>
@@ -785,12 +759,7 @@ export function TaskDetailModal({
               ) : (
                 <button
                   onClick={() => setShowCustomReply(true)}
-                  className="w-full inline-flex items-center justify-center gap-2 py-2 px-4 font-medium rounded-lg transition-all text-sm"
-                  style={{
-                    background: 'rgba(99, 102, 241, 0.1)',
-                    color: '#818cf8',
-                    border: '1px solid rgba(99, 102, 241, 0.2)',
-                  }}
+                  className="btn w-full text-sm bg-accent/10 border-accent/20 text-accent-2 hover:bg-accent/20"
                 >
                   <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6" />
@@ -810,12 +779,7 @@ export function TaskDetailModal({
                   onAccept(task.id);
                   onClose();
                 }}
-                className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 font-semibold rounded-lg transition-all"
-                style={{
-                  background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
-                  color: 'white',
-                  boxShadow: '0 2px 12px rgba(16, 185, 129, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.15)',
-                }}
+                className="btn btn-ok flex-1 text-sm py-2.5"
               >
                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
@@ -827,12 +791,7 @@ export function TaskDetailModal({
                   onReject(task.id);
                   onClose();
                 }}
-                className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 font-semibold rounded-lg transition-all"
-                style={{
-                  background: 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)',
-                  color: 'white',
-                  boxShadow: '0 2px 12px rgba(239, 68, 68, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.15)',
-                }}
+                className="btn btn-danger flex-1 text-sm py-2.5"
               >
                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
@@ -859,17 +818,7 @@ export function TaskDetailModal({
               <button
                 onClick={handleApproveAndPush}
                 disabled={approving}
-                className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 font-semibold rounded-lg transition-all"
-                style={{
-                  background: approving 
-                    ? 'rgba(59, 130, 246, 0.3)' 
-                    : 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)',
-                  color: 'white',
-                  boxShadow: approving 
-                    ? 'none' 
-                    : '0 2px 12px rgba(59, 130, 246, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.15)',
-                  cursor: approving ? 'not-allowed' : 'pointer',
-                }}
+                className="btn btn-primary flex-1 text-sm py-2.5"
               >
                 {approving ? (
                   <>
@@ -893,14 +842,7 @@ export function TaskDetailModal({
                   onClose();
                 }}
                 disabled={approving}
-                className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 font-semibold rounded-lg transition-all"
-                style={{
-                  background: 'rgba(255, 255, 255, 0.06)',
-                  color: 'var(--text-secondary)',
-                  border: '1px solid rgba(255, 255, 255, 0.1)',
-                  opacity: approving ? 0.5 : 1,
-                  cursor: approving ? 'not-allowed' : 'pointer',
-                }}
+                className="btn btn-quiet flex-1 text-sm py-2.5"
               >
                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 15l-3-3m0 0l3-3m-3 3h8M3 12a9 9 0 1118 0 9 9 0 01-18 0z" />
